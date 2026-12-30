@@ -623,10 +623,10 @@ ConfigurePlayerAssignment::ConfigurePlayerAssignment(QWidget* parent) : QWidget(
     auto* steam_title = new QLabel(tr("Bypass Steam Input"), steam_box);
     steam_title->setFont(title_font);
     auto* steam_note = new QLabel(
-        tr("Eden reads your controllers directly instead of through Steam's virtual "
-           "controllers, so Steam Input layouts don't apply in Eden. Try this if a controller "
+        tr("KARVEX reads your controllers directly instead of through Steam's virtual "
+           "controllers, so Steam Input layouts don't apply in KARVEX. Try this if a controller "
            "doesn't work under Steam, such as the Steam Controller or a newer controller. Takes "
-           "effect after restarting Eden; connected controllers may be assigned to different "
+           "effect after restarting KARVEX; connected controllers may be assigned to different "
            "players."),
         steam_box);
     steam_note->setWordWrap(true);

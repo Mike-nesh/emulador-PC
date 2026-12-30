@@ -10361,7 +10361,7 @@ bool MainWindow::ConfirmClose() {
         return true;
 
     const auto text = tr("Are you sure you want to close Eden?");
-    return question(this, tr("Eden"), text);
+    return question(this, tr("KARVEX"), text);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
@@ -10464,7 +10464,7 @@ bool MainWindow::ConfirmChangeGame() {
 
     // Use custom question to link controller navigation
     return question(
-        this, tr("Eden"),
+        this, tr("KARVEX"),
         tr("Are you sure you want to stop the emulation? Any unsaved progress will be lost."),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
 }
@@ -10476,7 +10476,7 @@ bool MainWindow::ConfirmForceLockedExit() {
     const auto text = tr("The currently running application has requested Eden to not exit.\n\n"
                          "Would you like to bypass this and exit anyway?");
 
-    return question(this, tr("Eden"), text);
+    return question(this, tr("KARVEX"), text);
 }
 
 void MainWindow::RequestGameExit() {

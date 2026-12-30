@@ -83,6 +83,12 @@ endif()
 option(ENABLE_QT "Enable the Qt frontend" ON)
 option(ENABLE_QT_TRANSLATION "Enable translations for the Qt frontend" OFF)
 option(ENABLE_UPDATE_CHECKER "Enable update checker (for Qt and Android)" OFF)
+# KARVEX is a personal fork. The checker downloads official Eden builds and would
+# replace this tree. Keep it off even if a cache or preset turns the option on.
+if (ENABLE_UPDATE_CHECKER)
+    message(STATUS "KARVEX: forcing ENABLE_UPDATE_CHECKER OFF (official updater would replace this fork).")
+    set(ENABLE_UPDATE_CHECKER OFF CACHE BOOL "KARVEX keeps the official updater disabled" FORCE)
+endif()
 cmake_dependent_option(YUZU_USE_QT_MULTIMEDIA "Use QtMultimedia for Camera"  OFF "NOT YUZU_USE_BUNDLED_QT" OFF)
 cmake_dependent_option(YUZU_USE_QT_WEB_ENGINE "Use QtWebEngine for web applet implementation" OFF "NOT YUZU_USE_BUNDLED_QT" OFF)
 set(YUZU_QT_MIRROR "" CACHE STRING "What mirror to use for downloading the bundled Qt libraries")

@@ -303,7 +303,7 @@
   </action>
   <action name="action_About">
    <property name="text">
-    <string>&amp;About Eden</string>
+    <string>&amp;About KARVEX</string>
    </property>
   </action>
   <action name="action_Single_Window_Mode">
