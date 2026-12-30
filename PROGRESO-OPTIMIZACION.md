@@ -9,17 +9,7 @@ Estados: no iniciado / en implementación / código implementado, pendiente de v
 
 La línea B no se inicia. El prompt 1.2 la deja fuera hasta una orden explícita.
 
-## A01 · Vulkan y caché
-
-Estado: **código implementado, pendiente de validar**.
-
-- Escritura del blob del driver y de la caché estática por archivo temporal y rename.
-- El blob solo se carga si vendor, device y `pipelineCacheUUID` coinciden. Si el driver lo rechaza, se borra ese binario y se crea uno vacío.
-- `vulkan.bin` recorta un registro cortado en lugar de borrar el archivo. Tope de crecimiento: 512 MiB. No se tocan partidas ni configuración.
-- Al crear el dispositivo se registra en el log si existen `VK_EXT_memory_budget`, `VK_EXT_graphics_pipeline_library` y `VK_KHR_pipeline_binary`. Las dos últimas no se activan.
-- `VK_ERROR_DEVICE_LOST` sigue siendo error crítico. Además se descartan `vulkan_pipelines.bin` y `vulkan_static_pipelines.bin`. El código Maxwell en `vulkan.bin` se conserva.
-
-Matriz: `PRUEBAS-PENDIENTES.md`.
+Etapa I cerrada como candidata de código en `bbacbf1` y este commit. No hay binario ni PASS. La prueba es la etapa II: `PRUEBAS-PENDIENTES.md`.
 
 ## A00 · Auditoría
 
@@ -40,13 +30,15 @@ Comandos de línea base (no ejecutados en esta máquina): ver `docs/karvex/COMPI
 
 ## A01 · Vulkan y caché
 
-Estado: **en curso**. No compilado aquí. Cambios de robustez, sin ruta nueva de GPU:
+Estado: **código implementado, pendiente de validar**.
 
-- `vulkan_pipelines.bin` y `vulkan_static_pipelines.bin` se escriben a `.tmp` y luego se renombran. Un corte ya no trunca el archivo bueno al abrir.
-- Al cargar, el blob del driver se acepta solo si vendor, device y `pipelineCacheUUID` coinciden con el dispositivo. Si el driver lo rechaza, se borra ese binario y se crea caché vacía. No se tocan partidas ni `vulkan.bin` del código Maxwell.
-- `vulkan.bin` (código invitado) sigue en append. Si el último registro está cortado o `num_envs` no está entre 1 y 6, se recorta el archivo hasta el último registro bueno. Ya no se borra la caché entera por un corte.
-- `VK_ERROR_DEVICE_LOST` sigue en el log crítico de Eden. No se borra la caché en cada cuelgue: un device lost no prueba que el archivo esté mal. La escritura atómica cubre el corte a mitad de guardado.
-- Siguen sin usarse `VK_EXT_graphics_pipeline_library` y `VK_KHR_pipeline_binary`. Sin la lista de extensiones de la Vega no se encienden.
+- Escritura del blob del driver y de la caché estática por archivo temporal y rename.
+- El blob solo se carga si vendor, device y `pipelineCacheUUID` coinciden. Si el driver lo rechaza, se borra ese binario y se crea uno vacío.
+- `vulkan.bin` recorta un registro cortado en lugar de borrar el archivo. Tope de crecimiento: 512 MiB. No se tocan partidas ni configuración.
+- Al crear el dispositivo se registra en el log si existen `VK_EXT_memory_budget`, `VK_EXT_graphics_pipeline_library` y `VK_KHR_pipeline_binary`. Las dos últimas no se activan.
+- `VK_ERROR_DEVICE_LOST` sigue siendo error crítico. Además se descartan `vulkan_pipelines.bin` y `vulkan_static_pipelines.bin`. El código Maxwell en `vulkan.bin` se conserva.
+
+Matriz: `PRUEBAS-PENDIENTES.md`.
 
 ## A02 · Memoria
 
@@ -167,4 +159,3 @@ Estado: **no iniciado**. Rama distinta, cuando se pida aparte y después de una 
 5. No subir `resolution_setup` por encima de 1x en Vega 8 hasta ver VRAM. Prioridad alta como precaución, no como parche.
 6. Revisar si `ENABLE_UPDATE_CHECKER` se cuela por un preset de CI upstream antes de publicar cualquier build. Esfuerzo bajo.
 7. Dejar la línea B fuera hasta que Dynarmic en Release sea la referencia medida.
-8. Icono propio en `dist/qt_themes`, sin reutilizar el mark de Eden como si fuera la marca nueva.

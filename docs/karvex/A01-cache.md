@@ -75,29 +75,25 @@ Caché estática de shaders de host (present, blit, clears): `Device::LoadStatic
 
 ## VK_ERROR_DEVICE_LOST
 
-Implementado solo como log + aborto, sin tocar cachés.
+Sigue siendo error crítico. `Device::ReportLoss` ahora, además del log y la espera de 15 s, borra solo blobs del driver:
 
-- `Device::ReportLoss`: `LOG_CRITICAL` ("Device loss occurred!") y `sleep` 15 s. No borra `vulkan.bin`, `vulkan_pipelines.bin` ni la caché estática. No recrea device ni pipelines.
-- Llamado y luego `vk::Check` / `throw` en:
-  - `Scheduler::SubmitExecution` (`vkQueueSubmit`)
-  - `PresentManager` (submit de la copia a la swapchain)
-  - `SamplesQueryCache::Sync` (`vkGetQueryPoolResults`)
-- `Swapchain::Present` y `AcquireNextImage`: `DEVICE_LOST` cae en `default`. Present loguea crítico; acquire loguea error. Ninguno llama `ReportLoss` ni invalida caché.
-- `CreateGraphicsPipeline` / `CreateComputePipeline` usan `Check` sin caso propio. Pérdida durante la creación no pasa por `ReportLoss` (compute atrapa `vk::Exception` y marca el pipeline como fallido).
+- cada `vulkan_pipelines.bin` bajo el directorio de shaders
+- `vulkan_static_pipelines.bin`
 
-## Ya está / falta
+No borra `vulkan.bin`, partidas ni configuración. No recrea el device.
+
+Llamado y luego `vk::Check` / `throw` en `Scheduler::SubmitExecution`, `PresentManager` y `SamplesQueryCache::Sync`. `Swapchain::Present` y `AcquireNextImage` siguen sin llamar `ReportLoss`.
+
+## Ya está / falta (después del parche de etapa I)
 
 | Pieza | Estado |
 | --- | --- |
-| Lookup invitado por dirección + hash CityHash64 + invalidación por páginas | Hecho |
-| Disco de código Maxwell + clave, versión/magic, borrado si cabecera o I/O fallan | Hecho |
-| Clave gráfica con `driver_id` + `driverVersion` | Hecho (lookup). El archivo no se invalida ni se filtra al cargar |
-| Clave de cómputo con driver | No |
-| SPIR-V / IR persistentes | No. Se regeneran. Dumps solo depuración |
-| Blob `VkPipelineCache` por título, magic `yuzuvkch`, versión 19, flush periódico | Hecho |
-| Invalidación explícita por `pipelineCacheUUID` / vendor / device | No. Ni en blob de juego ni en caché estática |
-| Escritura atómica, cuota, poda | No |
-| `DEVICE_LOST`: log en 3 sitios y excepción | Hecho. Sin recuperación ni descarte de caché. Present/acquire no llaman `ReportLoss` |
-| GPL / `VK_KHR_pipeline_binary` | No referenciados |
+| Lookup invitado por dirección + hash | Ya estaba en Eden |
+| Disco de código Maxwell, magic y versión | Ya estaba. Un registro cortado se recorta; el archivo no se borra entero. Tope 512 MiB |
+| Blob `VkPipelineCache` por título | Escritura a `.tmp` y rename. Carga solo si vendor, device y `pipelineCacheUUID` coinciden |
+| Caché estática | Misma escritura atómica y misma comprobación de UUID |
+| `DEVICE_LOST` | Log crítico. Se descartan los dos blobs del driver. `vulkan.bin` se conserva |
+| GPL / `VK_KHR_pipeline_binary` | Se anotan en el log. No se activan |
+| Present/acquire y `ReportLoss` | Siguen sin llamarlo |
 
-estado: bloqueado — solo lectura de fuentes; este entorno no tiene GPU, no se creó un `VkDevice` ni se comprobó en runtime el blob, el UUID ni `VK_ERROR_DEVICE_LOST`.
+estado: código implementado, pendiente de validar. Esta máquina no creó un `VkDevice`.
