@@ -874,6 +874,7 @@ MainWindow::MainWindow(bool has_broken_vulkan, const QString &message, const QSt
     UpdateWindowTitle();
 
     show();
+    RefreshLibrarySurface();
 
 #ifdef ENABLE_UPDATE_CHECKER
     if (UISettings::values.check_for_updates) {

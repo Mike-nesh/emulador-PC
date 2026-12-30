@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSizePolicy>
 #include <QVBoxLayout>
 
 #include "core/play_time_manager.h"
@@ -40,6 +41,8 @@ LibraryTopBar::LibraryTopBar(QWidget* parent) : QWidget(parent) {
         button->setObjectName(QStringLiteral("KarvexNav"));
         button->setCheckable(button != settings_btn);
         button->setCursor(Qt::PointingHandCursor);
+        button->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+        button->setMinimumWidth(button->sizeHint().width());
     }
     library_btn_->setChecked(true);
 
@@ -115,6 +118,8 @@ LibraryHero::LibraryHero(QWidget* parent) : QWidget(parent) {
     play_ = new QPushButton(QStringLiteral("Jugar"), this);
     play_->setObjectName(QStringLiteral("KarvexPrimary"));
     options_ = new QPushButton(QStringLiteral("Opciones del juego"), this);
+    play_->setMinimumWidth(play_->sizeHint().width());
+    options_->setMinimumWidth(options_->sizeHint().width());
     buttons->addWidget(play_);
     buttons->addWidget(options_);
     buttons->addStretch();

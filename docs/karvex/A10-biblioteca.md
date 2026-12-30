@@ -59,7 +59,7 @@ Resolución interna: 0=1/4 … 3=1x … 12=8x. AA: 0 ninguno, 1 FXAA, 2 SMAA. Fi
 
 ## No hecho
 
-- La ventana solo se probó sin juegos y sin mando. La etapa II sigue pendiente.
+- La ventana se probó sin juegos y sin mando. La biblioteca no baja de 900×560 para que las pestañas y los botones conserven su texto. Al arrancar, la biblioteca se muestra antes del aviso de claves. La etapa II con juegos sigue pendiente.
 - No hay tests Catch2: la lógica pura vive en `src/yuzu/karvex` y el target `tests` no enlaza el frontend.
 - No se reescribieron los menús clásicos ni se hizo reemplazo masivo de la cadena Eden.
 - No hay descarga de carátulas, catálogo ni arte de los títulos ficticios del concepto.

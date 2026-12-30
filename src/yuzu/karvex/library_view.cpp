@@ -71,6 +71,7 @@ KarvexLibrary::KarvexLibrary(GameListModel* model, PlayTime::PlayTimeManager& pl
     setObjectName(QStringLiteral("KarvexLibrary"));
     setStyleSheet(LibraryStyleSheet());
     setFocusPolicy(Qt::StrongFocus);
+    setMinimumSize(900, 560);
     state_ = new LibraryState(this);
     list_model_ = new LibraryListModel(state_, &cache_, this);
     delegate_ = new LibraryDelegate(state_, this);
