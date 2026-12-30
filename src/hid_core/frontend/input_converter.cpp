@@ -9,8 +9,10 @@
 
 #include "common/logging.h"
 #include "hid_core/frontend/input_converter.h"
+#include "hid_core/karvex/stick_curve.h"
 
 import common;
+import common.settings;
 
 namespace Core::HID {
 
@@ -432,6 +434,11 @@ void SanitizeStick(Common::Input::AnalogStatus& analog_x, Common::Input::AnalogS
     if (clamp_value && r > 1.0f) {
         x /= r;
         y /= r;
+    }
+
+    const int stick_curve = Settings::KarvexValue(Settings::values.karvex_stick_curve);
+    if (stick_curve != 0) {
+        Karvex::ApplyStickCurve(x, y, stick_curve);
     }
 }
 

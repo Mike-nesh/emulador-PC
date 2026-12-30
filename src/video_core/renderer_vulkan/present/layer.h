@@ -17,6 +17,7 @@
 #ifdef HAS_RESHADE
 #include "video_core/renderer_vulkan/present/post_process.h"
 #endif
+#include "video_core/karvex/grade_pass.h"
 #include "video_core/renderer_vulkan/present/smaa.h"
 
 import common;
@@ -93,6 +94,8 @@ private:
     Settings::AntiAliasing anti_alias_setting{};
     std::variant<std::monostate, FXAA, SMAA> anti_alias{};
     std::variant<std::monostate, SGSR, FSR> sr_filter{};
+    std::optional<KarvexGradePass> grade_pass{};
+    VkExtent2D grade_extent{};
 #ifdef HAS_RESHADE
     std::optional<PostProcessChain> post_process{};
     u64 post_process_generation{};

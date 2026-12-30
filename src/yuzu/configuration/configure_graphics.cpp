@@ -35,6 +35,7 @@
 #include "yuzu/configuration/configuration_shared.h"
 #include "yuzu/configuration/configure_graphics.h"
 #include "yuzu/configuration/shared_widget.h"
+#include "yuzu/karvex/visual_profile.h"
 #include "yuzu/util/gamescope.h"
 
 #ifdef HAS_RESHADE
@@ -386,11 +387,13 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
     auto* profile_layout = new QHBoxLayout(profile_row);
     profile_layout->setContentsMargins(0, 0, 0, 0);
     auto* profile_combo = new QComboBox(profile_row);
-    profile_combo->addItem(tr("Custom"));
-    profile_combo->addItem(tr("Original — 1x, no AA"));
-    profile_combo->addItem(tr("Enhanced — SMAA + FSR, 1x"));
-    profile_combo->addItem(tr("Light — 3/4, no AA"));
-    profile_layout->addWidget(new QLabel(tr("KARVEX profile:"), profile_row));
+    profile_combo->addItem(tr("Personalizado"), static_cast<int>(Karvex::VisualProfile::Custom));
+    profile_combo->addItem(tr("Original — 1x, sin AA"),
+                           static_cast<int>(Karvex::VisualProfile::Original));
+    profile_combo->addItem(tr("Mejorado — SMAA + FSR, 1x"),
+                           static_cast<int>(Karvex::VisualProfile::Enhanced));
+    profile_combo->addItem(tr("Ligero — 3/4, sin AA"), static_cast<int>(Karvex::VisualProfile::Light));
+    profile_layout->addWidget(new QLabel(tr("Perfil KARVEX:"), profile_row));
     profile_layout->addWidget(profile_combo);
     if (auto* box = qobject_cast<QBoxLayout*>(&graphics_layout)) {
         box->insertWidget(0, profile_row);
@@ -407,60 +410,33 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
             }
         }
     };
-    auto apply_profile = [=](Settings::ResolutionSetup resolution, Settings::AntiAliasing aa,
-                             Settings::ScalingFilter filter) {
-        select_data(resolution_combobox, static_cast<u32>(resolution));
+    auto apply_profile = [=](Karvex::VisualProfile profile) {
+        if (profile == Karvex::VisualProfile::Custom) {
+            return;
+        }
+        const Karvex::ProfileValues values = Karvex::ValuesForProfile(profile);
+        select_data(resolution_combobox, static_cast<u32>(values.resolution));
         if (aa_widget != nullptr) {
-            select_data(aa_widget->combobox, static_cast<u32>(aa));
+            select_data(aa_widget->combobox, static_cast<u32>(values.anti_aliasing));
         }
         if (filter_widget != nullptr) {
-            select_data(filter_widget->combobox, static_cast<u32>(filter));
+            select_data(filter_widget->combobox, static_cast<u32>(values.scaling_filter));
         }
         if (sharpen_widget != nullptr && sharpen_widget->slider != nullptr) {
-            sharpen_widget->slider->setValue(25);
+            // ReverseSlider stores the raw setting. Default 25 is the Eden sharpening value.
+            sharpen_widget->slider->setValue(values.fsr_slider);
         }
         if (frame_gen_widget != nullptr && frame_gen_widget->checkbox != nullptr) {
-            frame_gen_widget->checkbox->setChecked(false);
+            frame_gen_widget->checkbox->setChecked(values.frame_gen);
         }
     };
 
-    const auto res = Settings::values.resolution_setup.GetValue();
-    const auto aa = Settings::values.anti_aliasing.GetValue();
-    const auto filter = Settings::values.scaling_filter.GetValue();
-    const bool frame_gen = Settings::values.frame_gen.GetValue();
-    const int sharp = Settings::values.fsr_sharpening_slider.GetValue();
-    int profile_index = 0;
-    if (!frame_gen && res == Settings::ResolutionSetup::Res1X &&
-        aa == Settings::AntiAliasing::None &&
-        filter == Settings::ScalingFilter::NearestNeighbor) {
-        profile_index = 1;
-    } else if (!frame_gen && sharp == 25 && res == Settings::ResolutionSetup::Res1X &&
-               aa == Settings::AntiAliasing::Smaa && filter == Settings::ScalingFilter::Fsr) {
-        profile_index = 2;
-    } else if (!frame_gen && res == Settings::ResolutionSetup::Res3_4X &&
-               aa == Settings::AntiAliasing::None &&
-               filter == Settings::ScalingFilter::NearestNeighbor) {
-        profile_index = 3;
-    }
-    profile_combo->setCurrentIndex(profile_index);
+    profile_combo->setCurrentIndex(
+        profile_combo->findData(static_cast<int>(Karvex::CurrentVisualProfile())));
     connect(profile_combo, QOverload<int>::of(&QComboBox::activated), this,
-            [apply_profile](int index) {
-                switch (index) {
-                case 1:
-                    apply_profile(Settings::ResolutionSetup::Res1X, Settings::AntiAliasing::None,
-                                  Settings::ScalingFilter::NearestNeighbor);
-                    break;
-                case 2:
-                    apply_profile(Settings::ResolutionSetup::Res1X, Settings::AntiAliasing::Smaa,
-                                  Settings::ScalingFilter::Fsr);
-                    break;
-                case 3:
-                    apply_profile(Settings::ResolutionSetup::Res3_4X, Settings::AntiAliasing::None,
-                                  Settings::ScalingFilter::NearestNeighbor);
-                    break;
-                default:
-                    break;
-                }
+            [apply_profile, profile_combo](int) {
+                apply_profile(static_cast<Karvex::VisualProfile>(
+                    profile_combo->currentData().toInt()));
             });
 
     for (auto widget : hold_api) {

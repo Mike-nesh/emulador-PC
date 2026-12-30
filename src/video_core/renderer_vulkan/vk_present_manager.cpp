@@ -6,6 +6,8 @@
 
 #include <algorithm>
 
+#include "common/logging.h"
+#include "video_core/karvex/present_policy.h"
 #ifdef HAS_LSFG
 #include "video_core/renderer_vulkan/present/lsfg_common.h"
 #endif
@@ -173,17 +175,30 @@ PresentManager::~PresentManager() = default;
 
 Frame* PresentManager::GetRenderFrame() {
 
-    // Wait for free presentation frames
+    // Wait for free presentation frames, honouring an optional in-flight cap.
     std::unique_lock lock{free_mutex};
-    free_cv.wait(lock, [this] { return !free_queue.empty(); });
+    free_cv.wait(lock, [this] {
+        if (free_queue.empty()) {
+            return false;
+        }
+        const std::size_t in_use = frames.size() - free_queue.size();
+        return in_use < InFlightLimit();
+    });
 
     // Take the frame from the queue
     Frame* frame = free_queue.front();
     free_queue.pop_front();
 
-    // Wait for the presentation to be finished so all frame resources are free
-    frame->present_done.Wait();
-    frame->present_done.Reset();
+    // Wait for the presentation to be finished so all frame resources are free.
+    // After DEVICE_LOST the present fence may never signal; do not block the GPU thread forever.
+    if (device_lost.load()) {
+        void(frame->present_done.Wait(0));
+    } else {
+        frame->present_done.Wait();
+    }
+    if (frame->present_done.GetStatus() == VK_SUCCESS) {
+        frame->present_done.Reset();
+    }
 
     return frame;
 }
@@ -197,13 +212,30 @@ void PresentManager::Present(Frame* frame) {
         });
     } else {
         scheduler.WaitWorker();
-        CopyToSwapchain(frame);
+        try {
+            CopyToSwapchain(frame);
+        } catch (const vk::Exception&) {
+            if (frame->present_done.GetStatus() != VK_SUCCESS) {
+                DiscardFrame(frame);
+            }
+            free_queue.push_back(frame);
+            throw;
+        }
         free_queue.push_back(frame);
     }
 }
 
+size_t PresentManager::InFlightLimit() const {
+    return Karvex::LimitFramesInFlight(frames.size(),
+                                       Settings::KarvexValue(Settings::values.karvex_frames_in_flight));
+}
+
 size_t PresentManager::MaxExtraFrames() const {
-    return image_count - 1;
+    const std::size_t limit = InFlightLimit();
+    if (limit == 0) {
+        return 0;
+    }
+    return limit - 1;
 }
 
 bool PresentManager::NeedsStorage(const Frame* frame, bool required) const {
@@ -347,7 +379,21 @@ void PresentManager::PresentThread(std::stop_token token) {
             // before the queue lock goes out of scope. This way the swapchain
             // lock in WaitPresent is guaranteed to occur after here.
             void(std::exchange(lock, std::unique_lock{swapchain_mutex}));
-            CopyToSwapchain(frame);
+            try {
+                if (!device_lost.load()) {
+                    CopyToSwapchain(frame);
+                } else {
+                    DiscardFrame(frame);
+                }
+            } catch (const vk::Exception& except) {
+                LOG_CRITICAL(Render_Vulkan, "Present thread caught {}", except.what());
+                if (except.GetResult() == VK_ERROR_DEVICE_LOST) {
+                    device_lost.store(true);
+                }
+                if (frame->present_done.GetStatus() != VK_SUCCESS) {
+                    DiscardFrame(frame);
+                }
+            }
 
             // Free the frame for reuse
             std::scoped_lock fl{free_mutex};

@@ -5,6 +5,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <variant>
+#include "video_core/karvex/grade_pass.h"
+#include "video_core/karvex/present_policy.h"
 #include "video_core/present.h"
 #include "video_core/renderer_vulkan/present/anti_alias_pass.h"
 /* X11 defines */
@@ -137,16 +139,52 @@ void Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
         .width = scaled_width,
         .height = scaled_height,
     };
+    VkExtent2D source_extent = render_extent;
+    Karvex::PresentScaler scaler = Karvex::PresentScaler::Other;
 
     if (auto* fsr = std::get_if<FSR>(&sr_filter)) {
         source_image_view = fsr->Draw(device, scheduler, image_index, source_image, source_image_view, render_extent, crop_rect);
+        source_image = fsr->Image(image_index);
+        source_extent = fsr->Extent();
         crop_rect = {0, 0, 1, 1};
+        scaler = Karvex::PresentScaler::Fsr;
     } else if (auto* sgsr = std::get_if<SGSR>(&sr_filter)) {
         if (!is_applet) {
             source_image_view = sgsr->Draw(device, scheduler, image_index, source_image,
                                            source_image_view, render_extent, crop_rect);
+            source_image = sgsr->Image(image_index);
+            source_extent = sgsr->Extent();
             crop_rect = {0, 0, 1, 1};
+            scaler = Karvex::PresentScaler::Sgsr;
         }
+    } else if (filters.get_scaling_filter() == Settings::ScalingFilter::ScaleForce) {
+        scaler = Karvex::PresentScaler::ScaleForce;
+    }
+
+    const Karvex::GradeParams grade = Karvex::PackGradeParams({
+        .cas_sharpness = Settings::KarvexValue(Settings::values.karvex_cas_sharpness),
+        .contrast = Settings::KarvexValue(Settings::values.karvex_contrast),
+        .saturation = Settings::KarvexValue(Settings::values.karvex_saturation),
+        .exposure = Settings::KarvexValue(Settings::values.karvex_exposure),
+        .scaler = scaler,
+    });
+    if (grade.active && source_extent.width > 0 && source_extent.height > 0) {
+        if (!grade_pass.has_value() || grade_extent.width != source_extent.width ||
+            grade_extent.height != source_extent.height) {
+            for (const u64 tick : resource_ticks) {
+                scheduler.Wait(tick);
+            }
+            grade_pass.reset();
+            grade_extent = source_extent;
+            grade_pass.emplace(device, memory_allocator, image_count, source_extent);
+        }
+        grade_pass->Draw(device, scheduler, image_index, &source_image, &source_image_view, grade);
+    } else if (grade_pass.has_value()) {
+        for (const u64 tick : resource_ticks) {
+            scheduler.Wait(tick);
+        }
+        grade_pass.reset();
+        grade_extent = {};
     }
 
     SetMatrixData(device, *out_push_constants, layout);
@@ -204,6 +242,8 @@ void Layer::RefreshResources(const Device& device, const Tegra::FramebufferConfi
     raw_height = framebuffer.height;
     pixel_format = framebuffer.pixel_format;
     anti_alias.emplace<std::monostate>();
+    grade_pass.reset();
+    grade_extent = {};
 
     ReleaseRawImages();
     CreateStagingBuffer(device, framebuffer);

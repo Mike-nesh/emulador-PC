@@ -921,6 +921,14 @@ void EmulatedController::SetButton(const Common::Input::CallbackStatus& callback
         Connect();
     }
 
+    if (Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        std::scoped_lock lock{karvex_press_mutex};
+        karvex_npad_queue.Observe(static_cast<std::uint64_t>(controller.npad_button_state.raw));
+        karvex_debug_queue.Observe(controller.debug_pad_button_state.raw);
+        karvex_home_queue.Observe(controller.home_button_state.raw);
+        karvex_capture_queue.Observe(controller.capture_button_state.raw);
+    }
+
     TriggerOnChange(ControllerTriggerType::Button, true);
 }
 
@@ -978,6 +986,12 @@ void EmulatedController::SetStick(const Common::Input::CallbackStatus& callback,
         controller.npad_button_state.stick_r_down.Assign(controller.stick_values[index].down);
         break;
     }
+
+    if (Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        std::scoped_lock lock{karvex_press_mutex};
+        karvex_npad_queue.Observe(static_cast<std::uint64_t>(controller.npad_button_state.raw));
+        karvex_debug_queue.Observe(controller.debug_pad_button_state.raw);
+    }
 }
 
 void EmulatedController::SetTrigger(const Common::Input::CallbackStatus& callback,
@@ -1024,6 +1038,11 @@ void EmulatedController::SetTrigger(const Common::Input::CallbackStatus& callbac
             static_cast<s32>(trigger.analog.value * HID_TRIGGER_MAX);
         controller.npad_button_state.zr.Assign(trigger.pressed.value);
         break;
+    }
+
+    if (Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        std::scoped_lock lock{karvex_press_mutex};
+        karvex_npad_queue.Observe(static_cast<std::uint64_t>(controller.npad_button_state.raw));
     }
 }
 
@@ -1812,10 +1831,67 @@ NpadButtonState EmulatedController::GetNpadButtons() const {
     return {controller.npad_button_state.raw & GetTurboButtonMask()};
 }
 
+NpadButtonState EmulatedController::SampleNpadButtons() const {
+    if (is_configuring) {
+        return {};
+    }
+    if (!Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        return GetNpadButtons();
+    }
+    std::scoped_lock lock{karvex_press_mutex};
+    karvex_npad_queue.Observe(static_cast<std::uint64_t>(controller.npad_button_state.raw));
+    NpadButtonState sampled{};
+    sampled.raw = static_cast<NpadButton>(karvex_npad_queue.Sample());
+    sampled.raw = sampled.raw & GetTurboButtonMask();
+    return sampled;
+}
+
 DebugPadButton EmulatedController::GetDebugPadButtons() const {
     if (is_configuring)
         return {};
     return controller.debug_pad_button_state;
+}
+
+DebugPadButton EmulatedController::SampleDebugPadButtons() const {
+    if (is_configuring) {
+        return {};
+    }
+    if (!Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        return GetDebugPadButtons();
+    }
+    std::scoped_lock lock{karvex_press_mutex};
+    karvex_debug_queue.Observe(controller.debug_pad_button_state.raw);
+    DebugPadButton sampled{};
+    sampled.raw = static_cast<u32>(karvex_debug_queue.Sample());
+    return sampled;
+}
+
+HomeButtonState EmulatedController::SampleHomeButtons() const {
+    if (is_configuring) {
+        return {};
+    }
+    if (!Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        return GetHomeButtons();
+    }
+    std::scoped_lock lock{karvex_press_mutex};
+    karvex_home_queue.Observe(controller.home_button_state.raw);
+    HomeButtonState sampled{};
+    sampled.raw = karvex_home_queue.Sample();
+    return sampled;
+}
+
+CaptureButtonState EmulatedController::SampleCaptureButtons() const {
+    if (is_configuring) {
+        return {};
+    }
+    if (!Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        return GetCaptureButtons();
+    }
+    std::scoped_lock lock{karvex_press_mutex};
+    karvex_capture_queue.Observe(controller.capture_button_state.raw);
+    CaptureButtonState sampled{};
+    sampled.raw = karvex_capture_queue.Sample();
+    return sampled;
 }
 
 AnalogSticks EmulatedController::GetSticks() const {

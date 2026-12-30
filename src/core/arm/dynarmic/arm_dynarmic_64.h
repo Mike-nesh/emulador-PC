@@ -14,6 +14,7 @@
 
 #include "core/arm/arm_interface.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+#include "core/karvex/cpu_tuning.h"
 #include "dynarmic/interface/A64/config.h"
 
 import common;
@@ -117,6 +118,7 @@ private:
     std::optional<DynarmicCallbacks64> m_cb{};
     std::size_t m_core_index{};
     StallGate* m_gate{};
+    bool m_karvex_cpu_tuning{};
 
     std::optional<Dynarmic::A64::Jit> m_jit{};
 

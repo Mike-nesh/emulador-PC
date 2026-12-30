@@ -53,6 +53,7 @@ enum class Category : u32 {
     Services,
     Paths,
     LibraryApplet,
+    Karvex,
     MaxEnum,
 };
 

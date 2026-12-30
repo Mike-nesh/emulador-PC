@@ -8,8 +8,11 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <new>
 #include <optional>
 #include <utility>
+
+#include "video_core/karvex/cache_policy.h"
 
 #include "common/assert.h"
 #include "common/logging.h"
@@ -482,6 +485,20 @@ void FileEnvironment::Deserialize(std::ifstream& file) {
         .read(reinterpret_cast<char*>(&read_highest), sizeof(read_highest))
         .read(reinterpret_cast<char*>(&viewport_transform_state), sizeof(viewport_transform_state))
         .read(reinterpret_cast<char*>(&stage), sizeof(stage));
+    if (Settings::KarvexValue(Settings::values.karvex_safe_cache)) {
+        if (!Karvex::GuestEnvLengthsOk(code_size, num_texture_types, num_texture_pixel_formats,
+                                       num_cbuf_values, num_cbuf_replacement_values)) {
+            throw std::ios_base::failure("Corrupt pipeline cache environment lengths");
+        }
+        const auto payload_at = file.tellg();
+        file.seekg(0, std::ios::end);
+        const auto file_end = file.tellg();
+        file.seekg(payload_at);
+        if (payload_at < 0 || file_end < payload_at ||
+            code_size > static_cast<u64>(file_end - payload_at)) {
+            throw std::ios_base::failure("Corrupt pipeline cache code size");
+        }
+    }
     code.resize(Common::DivCeil(code_size, sizeof(u64)));
     file.read(reinterpret_cast<char*>(code.data()), code_size);
     for (size_t i = 0; i < num_texture_types; ++i) {
@@ -598,19 +615,20 @@ std::optional<Shader::ReplaceConstant> FileEnvironment::GetReplaceConstBuffer(u3
 
 void SerializePipeline(std::span<const char> key, std::span<const GenericEnvironment* const> envs,
                        const std::filesystem::path& filename, u32 cache_version) try {
-    constexpr auto kMaxGuestPipelineCacheBytes = std::uintmax_t{512} * 1024 * 1024;
-    std::error_code size_ec;
-    const auto existing_size = std::filesystem::file_size(filename, size_ec);
-    if (!size_ec && existing_size >= kMaxGuestPipelineCacheBytes) {
-        static bool warned = false;
-        if (!warned) {
-            warned = true;
-            LOG_WARNING(Common_Filesystem,
-                        "Pipeline cache {} reached {} bytes; new entries are not appended",
-                        Common::FS::PathToUTF8String(filename),
-                        static_cast<unsigned long long>(kMaxGuestPipelineCacheBytes));
+    if (Settings::KarvexValue(Settings::values.karvex_safe_cache)) {
+        std::error_code size_ec;
+        const auto existing_size = std::filesystem::file_size(filename, size_ec);
+        if (!size_ec && Karvex::GuestCacheOverLimit(existing_size)) {
+            static bool warned = false;
+            if (!warned) {
+                warned = true;
+                LOG_WARNING(Common_Filesystem,
+                            "Pipeline cache {} reached {} bytes; new entries are not appended",
+                            Common::FS::PathToUTF8String(filename),
+                            static_cast<unsigned long long>(Karvex::kGuestPipelineCacheLimit));
+            }
+            return;
         }
-        return;
     }
     std::ofstream file(filename, std::ios::binary | std::ios::ate | std::ios::app);
     file.exceptions(std::ifstream::failbit);
@@ -646,6 +664,7 @@ void LoadPipelines(
     std::stop_token stop_loading, const std::filesystem::path& filename, u32 expected_cache_version,
     Common::UniqueFunction<void, std::ifstream&, FileEnvironment> load_compute,
     Common::UniqueFunction<void, std::ifstream&, std::vector<FileEnvironment>> load_graphics) {
+    const bool safe_cache = Settings::KarvexValue(Settings::values.karvex_safe_cache);
     std::streamoff last_good = 0;
     bool header_ok = false;
     try {
@@ -686,8 +705,7 @@ void LoadPipelines(
             const auto record_at = file.tellg();
             u32 num_envs{};
             file.read(reinterpret_cast<char*>(&num_envs), sizeof(num_envs));
-            // Maxwell graphics uses at most 6 stages. A torn append must not allocate a huge vector.
-            if (num_envs == 0 || num_envs > 6) {
+            if (safe_cache && !Karvex::GuestStageCountOk(num_envs)) {
                 LOG_ERROR(Common_Filesystem, "Truncating torn pipeline cache {}",
                           Common::FS::PathToUTF8String(filename));
                 file.close();
@@ -706,9 +724,25 @@ void LoadPipelines(
             }
             last_good = file.tellg();
         }
-    } catch (const std::ios_base::failure& e) {
+    } catch (const std::bad_alloc& e) {
+        if (!safe_cache) {
+            throw;
+        }
         LOG_ERROR(Common_Filesystem, "{}", e.what());
         if (!header_ok) {
+            if (!Common::FS::RemoveFile(filename)) {
+                LOG_ERROR(Common_Filesystem, "Failed to delete pipeline cache file {}",
+                          Common::FS::PathToUTF8String(filename));
+            }
+            return;
+        }
+        LOG_ERROR(Common_Filesystem, "Keeping pipeline cache up to {} bytes in {}",
+                  static_cast<long long>(last_good), Common::FS::PathToUTF8String(filename));
+        std::error_code ec;
+        std::filesystem::resize_file(filename, static_cast<std::uintmax_t>(last_good), ec);
+    } catch (const std::ios_base::failure& e) {
+        LOG_ERROR(Common_Filesystem, "{}", e.what());
+        if (!safe_cache || !header_ok) {
             if (!Common::FS::RemoveFile(filename)) {
                 LOG_ERROR(Common_Filesystem, "Failed to delete pipeline cache file {}",
                           Common::FS::PathToUTF8String(filename));

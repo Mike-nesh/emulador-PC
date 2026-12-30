@@ -21,6 +21,7 @@
 
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
 #include "video_core/vulkan_common/vma.h"
+#include "video_core/karvex/cache_policy.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/gpu_logging/gpu_logging.h"
@@ -823,9 +824,16 @@ void Device::LoadStaticPipelineCache() {
             create(0, nullptr);
             return;
         }
-        data.resize(total - magic.size() - sizeof(version));
+        const size_t blob_size = total - magic.size() - sizeof(version);
+        if (Settings::KarvexValue(Settings::values.karvex_safe_cache) &&
+            !Karvex::DriverCacheBlobSizeOk(blob_size)) {
+            create(0, nullptr);
+            return;
+        }
+        data.resize(blob_size);
         file.read(data.data(), static_cast<std::streamsize>(data.size()));
-        if (!IsDriverPipelineCacheCompatible(data)) {
+        if (Settings::KarvexValue(Settings::values.karvex_safe_cache) &&
+            !IsDriverPipelineCacheCompatible(data)) {
             LOG_INFO(Render_Vulkan, "Static pipeline cache is for another device; ignoring it");
             create(0, nullptr);
             return;
@@ -834,16 +842,23 @@ void Device::LoadStaticPipelineCache() {
         create(0, nullptr);
         return;
     }
-    try {
-        create(data.size(), data.empty() ? nullptr : data.data());
-    } catch (const vk::Exception& exception) {
-        LOG_ERROR(Render_Vulkan, "Static pipeline cache rejected: {}", exception.what());
-        create(0, nullptr);
+    if (Settings::KarvexValue(Settings::values.karvex_safe_cache)) {
+        try {
+            create(data.size(), data.empty() ? nullptr : data.data());
+        } catch (const vk::Exception& exception) {
+            LOG_ERROR(Render_Vulkan, "Static pipeline cache rejected: {}", exception.what());
+            create(0, nullptr);
+        }
+        return;
     }
+    create(data.size(), data.empty() ? nullptr : data.data());
 }
 
 void Device::SaveStaticPipelineCache() const {
     if (!owns_static_pipeline_cache || !static_pipeline_cache) {
+        return;
+    }
+    if (DriverCacheWritesBlocked()) {
         return;
     }
     const auto filename = StaticPipelineCacheFilename();
@@ -858,7 +873,23 @@ void Device::SaveStaticPipelineCache() const {
     }
     data.resize(size);
     static_pipeline_cache.Read(&size, data.data());
-    const auto tmp = filename.parent_path() / (filename.filename().string() + ".tmp");
+    if (!Settings::KarvexValue(Settings::values.karvex_safe_cache)) {
+        try {
+            std::ofstream file(filename, std::ios::binary | std::ios::trunc);
+            file.exceptions(std::ofstream::failbit);
+            if (!file.is_open()) {
+                return;
+            }
+            file.write(STATIC_CACHE_MAGIC_NUMBER.data(), STATIC_CACHE_MAGIC_NUMBER.size())
+                .write(reinterpret_cast<const char*>(&STATIC_CACHE_VERSION),
+                       sizeof(STATIC_CACHE_VERSION))
+                .write(data.data(), static_cast<std::streamsize>(size));
+        } catch (const std::ios_base::failure&) {
+            Common::FS::RemoveFile(filename);
+        }
+        return;
+    }
+    const auto tmp = Karvex::TemporarySibling(filename);
     try {
         std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
         file.exceptions(std::ofstream::failbit);
@@ -870,15 +901,9 @@ void Device::SaveStaticPipelineCache() const {
                    sizeof(STATIC_CACHE_VERSION))
             .write(data.data(), static_cast<std::streamsize>(size));
         file.close();
-        std::error_code ec;
-        std::filesystem::rename(tmp, filename, ec);
-        if (ec) {
-            std::filesystem::remove(filename, ec);
-            ec.clear();
-            std::filesystem::rename(tmp, filename, ec);
-        }
-        if (ec) {
-            std::filesystem::remove(tmp, ec);
+        if (!Karvex::ReplaceFileWithTemp(tmp, filename)) {
+            LOG_ERROR(Common_Filesystem, "Failed to replace static pipeline cache {}",
+                      Common::FS::PathToUTF8String(filename));
         }
     } catch (const std::ios_base::failure&) {
         std::error_code ec;
@@ -923,29 +948,22 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
 void Device::ReportLoss() const {
     LOG_CRITICAL(Render_Vulkan, "Device loss occurred!");
 
-    // Drop driver pipeline blobs only. Guest shader cache, saves and config stay.
-    std::error_code ec;
-    const auto shader_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
-    if (!shader_dir.empty()) {
-        const auto options = std::filesystem::directory_options::skip_permission_denied;
-        for (const auto& entry :
-             std::filesystem::recursive_directory_iterator(shader_dir, options, ec)) {
-            if (ec) {
-                break;
-            }
-            if (!entry.is_regular_file(ec)) {
-                continue;
-            }
-            if (entry.path().filename() == "vulkan_pipelines.bin") {
-                LOG_WARNING(Render_Vulkan, "Discarding driver pipeline cache after device loss: {}",
-                            Common::FS::PathToUTF8String(entry.path()));
-                Common::FS::RemoveFile(entry.path());
-            }
+    if (Settings::KarvexValue(Settings::values.karvex_safe_cache)) {
+        driver_cache_writes_blocked.store(true, std::memory_order_release);
+        std::filesystem::path title_cache;
+        {
+            std::scoped_lock lock{karvex_cache_mutex};
+            title_cache = active_driver_cache_file;
         }
-    }
-    const auto static_cache = StaticPipelineCacheFilename();
-    if (!static_cache.empty()) {
-        Common::FS::RemoveFile(static_cache);
+        if (!title_cache.empty()) {
+            LOG_WARNING(Render_Vulkan, "Discarding driver pipeline cache after device loss: {}",
+                        Common::FS::PathToUTF8String(title_cache));
+            Common::FS::RemoveFile(title_cache);
+        }
+        const auto static_cache = StaticPipelineCacheFilename();
+        if (!static_cache.empty()) {
+            Common::FS::RemoveFile(static_cache);
+        }
     }
 
     // Wait for the log to flush and for Nsight Aftermath to dump the results
@@ -1016,28 +1034,20 @@ std::string Device::GetDriverName() const {
 }
 
 bool Device::IsDriverPipelineCacheCompatible(std::span<const char> blob) const {
-    struct Header {
-        u32 header_size;
-        u32 header_version;
-        u32 vendor_id;
-        u32 device_id;
-        u8 uuid[16];
-    };
-    if (blob.size() < sizeof(Header)) {
-        return false;
-    }
-    Header header{};
-    std::memcpy(&header, blob.data(), sizeof(header));
-    // VkPipelineCacheHeaderVersionOne. A newer or shorter header is not reused.
-    if (header.header_version != 1 || header.header_size < sizeof(Header) ||
-        header.header_size > blob.size()) {
-        return false;
-    }
     const auto& props = properties.properties;
-    if (header.vendor_id != props.vendorID || header.device_id != props.deviceID) {
-        return false;
-    }
-    return std::memcmp(header.uuid, props.pipelineCacheUUID, sizeof(header.uuid)) == 0;
+    const auto uuid = std::span<const u8>(props.pipelineCacheUUID, sizeof(props.pipelineCacheUUID));
+    const auto match =
+        Karvex::MatchDriverCacheHeader(blob, props.vendorID, props.deviceID, uuid);
+    return match != Karvex::DriverCacheMatch::Incompatible;
+}
+
+void Device::SetActiveDriverCacheFile(std::filesystem::path filename) const {
+    std::scoped_lock lock{karvex_cache_mutex};
+    active_driver_cache_file = std::move(filename);
+}
+
+bool Device::DriverCacheWritesBlocked() const {
+    return driver_cache_writes_blocked.load(std::memory_order_acquire);
 }
 
 bool Device::ShouldBoostClocks() const {
@@ -1698,6 +1708,32 @@ u64 Device::GetDeviceMemoryUsage() const {
         result += budget.heapUsage[heap];
     }
     return result;
+}
+
+void Device::GetMemoryBudgetAndUsage(u64& budget, u64& usage) const {
+    budget = 0;
+    usage = 0;
+    VmaBudget heap_budgets[VK_MAX_MEMORY_HEAPS]{};
+    vmaGetHeapBudgets(allocator, heap_budgets);
+    for (const size_t heap : valid_heap_memory) {
+        if (heap >= VK_MAX_MEMORY_HEAPS) {
+            continue;
+        }
+        budget += heap_budgets[heap].budget;
+        usage += heap_budgets[heap].usage;
+    }
+    if (budget == 0) {
+        const auto mem_info = physical.GetMemoryProperties();
+        for (const size_t heap : valid_heap_memory) {
+            if (heap >= mem_info.memoryProperties.memoryHeapCount) {
+                continue;
+            }
+            budget += mem_info.memoryProperties.memoryHeaps[heap].size;
+        }
+    }
+    if (budget == 0) {
+        budget = device_access_memory;
+    }
 }
 
 void Device::CollectPhysicalMemoryInfo() {

@@ -213,4 +213,8 @@ VkImageView FSR::Draw(const Device& device, Scheduler& scheduler, size_t image_i
     return *images.image_views[Rcas];
 }
 
+VkImage FSR::Image(size_t image_index) const {
+    return *m_dynamic_images[image_index].images[Rcas];
+}
+
 } // namespace Vulkan

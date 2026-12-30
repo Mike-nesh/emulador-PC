@@ -52,6 +52,9 @@
 #include "util/util.h"
 #include "yuzu/cheat_overlay.h"
 #include "yuzu/game/game_list.h"
+#include "yuzu/karvex/library_view.h"
+#include "yuzu/karvex/visual_profile.h"
+#include "configuration/configure_vibration.h"
 #include "yuzu/overlay_panel.h"
 
 #include "applets/qt_amiibo_settings.h"
@@ -841,31 +844,29 @@ MainWindow::MainWindow(bool has_broken_vulkan, const QString &message, const QSt
     ConnectWidgetEvents();
 
     auto* karvex_menu = ui->menubar->addMenu(tr("KARVEX"));
-    auto* profile_menu = karvex_menu->addMenu(tr("Visual profile"));
+    auto* profile_menu = karvex_menu->addMenu(tr("Perfil visual"));
     profile_menu->setToolTip(tr(
-        "Writes the existing graphics options. Does not change game speed. Turns frame generation off."));
-    auto apply_profile = [this](Settings::ResolutionSetup resolution, Settings::AntiAliasing aa,
-                                Settings::ScalingFilter filter) {
-        Settings::values.resolution_setup.SetValue(resolution);
-        Settings::values.anti_aliasing.SetValue(aa);
-        Settings::values.scaling_filter.SetValue(filter);
-        Settings::values.fsr_sharpening_slider.SetValue(25);
-        Settings::values.frame_gen.SetValue(false);
+        "Escribe las opciones gráficas existentes. No cambia la velocidad del juego. Apaga la generación de fotogramas."));
+    auto apply_profile = [this](Karvex::VisualProfile profile) {
+        Karvex::ApplyVisualProfile(profile);
         UpdateAAText();
         UpdateFilterText();
+        karvex_library->ReloadSettings();
+        OnSaveConfig();
     };
-    profile_menu->addAction(tr("Original — 1x, no AA"), this, [apply_profile] {
-        apply_profile(Settings::ResolutionSetup::Res1X, Settings::AntiAliasing::None,
-                      Settings::ScalingFilter::NearestNeighbor);
+    profile_menu->addAction(tr("Original — 1x, sin AA"), this, [apply_profile] {
+        apply_profile(Karvex::VisualProfile::Original);
     });
-    profile_menu->addAction(tr("Enhanced — SMAA + FSR, 1x"), this, [apply_profile] {
-        apply_profile(Settings::ResolutionSetup::Res1X, Settings::AntiAliasing::Smaa,
-                      Settings::ScalingFilter::Fsr);
+    profile_menu->addAction(tr("Mejorado — SMAA + FSR, 1x"), this, [apply_profile] {
+        apply_profile(Karvex::VisualProfile::Enhanced);
     });
-    profile_menu->addAction(tr("Light — 3/4, no AA"), this, [apply_profile] {
-        apply_profile(Settings::ResolutionSetup::Res3_4X, Settings::AntiAliasing::None,
-                      Settings::ScalingFilter::NearestNeighbor);
+    profile_menu->addAction(tr("Ligero — 3/4, sin AA"), this, [apply_profile] {
+        apply_profile(Karvex::VisualProfile::Light);
     });
+    auto* library_toggle = karvex_menu->addAction(tr("Biblioteca KARVEX"));
+    library_toggle->setCheckable(true);
+    library_toggle->setChecked(Settings::values.karvex_library.GetValue());
+    connect(library_toggle, &QAction::toggled, this, &MainWindow::SetKarvexLibraryEnabled);
 
     QtCommon::SetupHID();
     controller_dialog->refreshConfiguration();
@@ -900,6 +901,7 @@ MainWindow::MainWindow(bool has_broken_vulkan, const QString &message, const QSt
 
     // Set up game list mode checkboxes.
     SetGameListMode(UISettings::values.game_list_mode.GetValue());
+    RefreshLibrarySurface();
 
     // make sure menubar has the arrow cursor instead of inheriting from this
     ui->menubar->setCursor(QCursor());
@@ -1373,6 +1375,11 @@ void MainWindow::InitializeWidgets() {
     game_list_placeholder = new GameListPlaceholder(this);
     ui->horizontalLayout->addWidget(game_list_placeholder);
     game_list_placeholder->setVisible(false);
+
+    karvex_library = new Karvex::KarvexLibrary(game_list->GetModel(), *play_time_manager,
+                                               *QtCommon::system, this);
+    ui->horizontalLayout->addWidget(karvex_library);
+    karvex_library->setVisible(false);
 
     loading_screen = new LoadingScreen(this);
     loading_screen->hide();
@@ -1929,6 +1936,62 @@ void MainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::OpenPerGameGeneralRequested, this,
             &MainWindow::OnGameListOpenPerGameProperties);
     connect(game_list, &GameList::LinkToRyujinxRequested, this, &MainWindow::OnLinkToRyujinx);
+
+    connect(karvex_library, &Karvex::KarvexLibrary::BootGame, this, &MainWindow::BootGameFromList);
+    connect(karvex_library, &Karvex::KarvexLibrary::GameChosen, this, &MainWindow::OnGameListLoadFile);
+    connect(karvex_library, &Karvex::KarvexLibrary::OpenFolderRequested, this,
+            &MainWindow::OnGameListOpenFolder);
+    connect(karvex_library, &Karvex::KarvexLibrary::OpenTransferableShaderCacheRequested, this,
+            [this](u64 program_id) { QtCommon::Path::OpenShaderCache(program_id, this); });
+    connect(karvex_library, &Karvex::KarvexLibrary::RemoveInstalledEntryRequested, this,
+            &MainWindow::OnGameListRemoveInstalledEntry);
+    connect(karvex_library, &Karvex::KarvexLibrary::RemoveFileRequested, this,
+            &MainWindow::OnGameListRemoveFile);
+    connect(karvex_library, &Karvex::KarvexLibrary::RemovePlayTimeRequested, this,
+            &MainWindow::OnGameListRemovePlayTimeData);
+    connect(karvex_library, &Karvex::KarvexLibrary::SetPlayTimeRequested, this,
+            &MainWindow::OnGameListSetPlayTime);
+    connect(karvex_library, &Karvex::KarvexLibrary::DumpRomFSRequested, this,
+            &MainWindow::OnGameListDumpRomFS);
+    connect(karvex_library, &Karvex::KarvexLibrary::VerifyIntegrityRequested, this,
+            &MainWindow::OnGameListVerifyIntegrity);
+    connect(karvex_library, &Karvex::KarvexLibrary::CopyTIDRequested, this,
+            &MainWindow::OnGameListCopyTID);
+    connect(karvex_library, &Karvex::KarvexLibrary::CreateShortcut, this,
+            &MainWindow::OnGameListCreateShortcut);
+    connect(karvex_library, &Karvex::KarvexLibrary::AddDirectory, this,
+            &MainWindow::OnGameListAddDirectory);
+    connect(karvex_library, &Karvex::KarvexLibrary::SaveConfig, this, [this] {
+        UpdateAAText();
+        UpdateFilterText();
+        OnSaveConfig();
+    });
+    connect(karvex_library, &Karvex::KarvexLibrary::OpenPerGameGeneralRequested, this,
+            &MainWindow::OnGameListOpenPerGameProperties);
+    connect(karvex_library, &Karvex::KarvexLibrary::LinkToRyujinxRequested, this,
+            &MainWindow::OnLinkToRyujinx);
+    connect(karvex_library, &Karvex::KarvexLibrary::OpenFullSettings, this, &MainWindow::OnConfigure);
+    connect(karvex_library, &Karvex::KarvexLibrary::OpenAbout, this, &MainWindow::OnAbout);
+    connect(karvex_library, &Karvex::KarvexLibrary::LanguageChanged, this,
+            &MainWindow::OnLanguageChanged);
+    connect(karvex_library, &Karvex::KarvexLibrary::ThemeChanged, this, [this] {
+        UpdateUITheme();
+        OnSaveConfig();
+    });
+    connect(karvex_library, &Karvex::KarvexLibrary::ClassicViewRequested, this,
+            [this] { SetKarvexLibraryEnabled(false); });
+    connect(karvex_library, &Karvex::KarvexLibrary::OpenVibration, this, [this] {
+        ConfigureVibration dialog(this, QtCommon::system->HIDCore());
+        if (dialog.exec() == QDialog::Accepted) {
+            dialog.ApplyConfiguration();
+            OnSaveConfig();
+        }
+    });
+    connect(game_list, &GameList::PopulatingCompleted, this, [this] {
+        if (karvex_library != nullptr) {
+            karvex_library->Reload();
+        }
+    });
 
     connect(this, &MainWindow::UpdateInstallProgress, this, &MainWindow::IncrementInstallProgress);
 
@@ -7984,6 +8047,10 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     QtCommon::system->SetShuttingDown(false);
     game_list->setDisabled(true);
+    if (karvex_library != nullptr) {
+        karvex_library->setDisabled(true);
+        karvex_library->PauseForGame();
+    }
 
     // Create and start the emulation thread
     QtCommon::emu_thread = std::make_unique<EmuThread>();
@@ -8035,6 +8102,9 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     if (ui->action_Single_Window_Mode->isChecked()) {
         game_list->hide();
         game_list_placeholder->hide();
+        if (karvex_library != nullptr) {
+            karvex_library->hide();
+        }
     }
     status_bar_update_timer.start(500);
     renderer_status_button->setDisabled(true);
@@ -8163,12 +8233,12 @@ void MainWindow::OnEmulationStopped() {
     render_window->hide();
     loading_screen->hide();
     loading_screen->Clear();
-    if (game_list->IsEmpty()) {
-        game_list_placeholder->show();
+    RefreshLibrarySurface();
+    if (Settings::values.karvex_library.GetValue() && karvex_library != nullptr) {
+        karvex_library->ResumeAfterGame();
     } else {
-        game_list->show();
+        game_list->SetFilterFocus();
     }
-    game_list->SetFilterFocus();
     tas_label->clear();
     input_subsystem->GetTas()->Stop();
     OnTasStateChanged();
@@ -8205,6 +8275,9 @@ void MainWindow::OnEmulationStopped() {
 
     // Enable game list
     game_list->setEnabled(true);
+    if (karvex_library != nullptr) {
+        karvex_library->setEnabled(true);
+    }
 
     Settings::RestoreGlobalState(QtCommon::system->IsPoweredOn());
     QtCommon::system->HIDCore().ReloadInputDevices();
@@ -8696,8 +8769,15 @@ void MainWindow::OnGameListAddDirectory() {
 void MainWindow::OnGameListShowList(bool show) {
     if (emulation_running && ui->action_Single_Window_Mode->isChecked())
         return;
+    if (Settings::values.karvex_library.GetValue()) {
+        RefreshLibrarySurface();
+        return;
+    }
     game_list->setVisible(show);
     game_list_placeholder->setVisible(!show);
+    if (karvex_library != nullptr) {
+        karvex_library->hide();
+    }
 };
 
 void MainWindow::OnGameListOpenPerGameProperties(const std::string& file) {
@@ -9322,6 +9402,9 @@ void MainWindow::ToggleWindowMode() {
             render_window->setVisible(true);
             render_window->setFocus();
             game_list->hide();
+            if (karvex_library != nullptr) {
+                karvex_library->hide();
+            }
         }
 
     } else {
@@ -9332,7 +9415,7 @@ void MainWindow::ToggleWindowMode() {
         if (emulation_running) {
             render_window->setVisible(true);
             render_window->RestoreGeometry();
-            game_list->show();
+            RefreshLibrarySurface();
         }
     }
 }
@@ -9371,6 +9454,57 @@ void MainWindow::SetGameListMode(Settings::GameListMode mode) {
 
     CheckIconSize();
     game_list->ResetViewMode();
+    RefreshLibrarySurface();
+}
+
+void MainWindow::RefreshLibrarySurface() {
+    if (karvex_library == nullptr || game_list == nullptr) {
+        return;
+    }
+    const bool library_on = Settings::values.karvex_library.GetValue();
+    const bool hide_for_game =
+        emulation_running && ui->action_Single_Window_Mode->isChecked();
+    if (hide_for_game) {
+        game_list->hide();
+        game_list_placeholder->hide();
+        karvex_library->hide();
+        return;
+    }
+    if (library_on) {
+        game_list->hide();
+        game_list_placeholder->hide();
+        karvex_library->show();
+        karvex_library->Reload();
+        return;
+    }
+    karvex_library->hide();
+    if (game_list->IsEmpty()) {
+        game_list_placeholder->show();
+        game_list->hide();
+    } else {
+        game_list->show();
+        game_list_placeholder->hide();
+    }
+}
+
+void MainWindow::SetKarvexLibraryEnabled(bool enabled) {
+    Settings::values.karvex_library.SetValue(enabled);
+    OnSaveConfig();
+    if (enabled) {
+        karvex_library->ReloadSettings();
+    }
+    RefreshLibrarySurface();
+    for (QAction* menu_action : ui->menubar->actions()) {
+        if (menu_action->menu() == nullptr) {
+            continue;
+        }
+        for (QAction* child : menu_action->menu()->actions()) {
+            if (child->isCheckable() && child->text() == tr("Biblioteca KARVEX")) {
+                const QSignalBlocker blocker(child);
+                child->setChecked(enabled);
+            }
+        }
+    }
 }
 
 void MainWindow::SetGridView() {
@@ -9525,6 +9659,8 @@ void MainWindow::OnConfigure() {
     UISettings::values.configuration_applied = false;
 
     SaveAllConfigValues();
+    RefreshLibrarySurface();
+    karvex_library->ReloadSettings();
 
     if ((UISettings::values.hide_mouse || Settings::values.mouse_panning) && emulation_running) {
         render_window->installEventFilter(render_window);
@@ -9934,6 +10070,10 @@ void MainWindow::OnDataDialog() {
 }
 
 void MainWindow::OnToggleFilterBar() {
+    if (Settings::values.karvex_library.GetValue() && karvex_library != nullptr) {
+        karvex_library->FocusSearch();
+        return;
+    }
     game_list->SetFilterVisible(ui->action_Show_Filter_Bar->isChecked());
     if (ui->action_Show_Filter_Bar->isChecked())
         game_list->SetFilterFocus();
@@ -10420,6 +10560,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     // Unload controllers early
     controller_dialog->UnloadController();
     game_list->UnloadController();
+    if (karvex_library != nullptr) {
+        karvex_library->UnloadController();
+    }
 
     // Shutdown session if the emu thread is active...
     if (QtCommon::emu_thread != nullptr)

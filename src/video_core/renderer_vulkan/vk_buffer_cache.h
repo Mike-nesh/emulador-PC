@@ -125,6 +125,8 @@ public:
 
     u64 GetDeviceMemoryUsage() const;
 
+    void GetMemoryBudgetAndUsage(u64& budget, u64& usage) const;
+
     bool CanReportMemoryUsage() const;
 
     u32 GetUniformBufferAlignment() const;

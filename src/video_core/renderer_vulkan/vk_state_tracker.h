@@ -88,6 +88,15 @@ public:
         (*flags) |= invalidation_flags;
         current_topology = INVALID_TOPOLOGY;
         stencil_reset = true;
+        InvalidateEmittedDynamicState();
+    }
+
+    void InvalidateEmittedDynamicState() noexcept {
+        ++emitted_generation;
+    }
+
+    [[nodiscard]] u32 EmittedGeneration() const noexcept {
+        return emitted_generation;
     }
 
     void InvalidateViewports() {
@@ -316,6 +325,7 @@ private:
     StencilProperties front{};
     StencilProperties back{};
     bool stencil_reset = false;
+    u32 emitted_generation = 1;
 };
 
 } // namespace Vulkan

@@ -1,38 +1,76 @@
 # Compilar KARVEX en Windows x64
 
-KARVEX es este fork. El código del emulador sigue siendo Eden (GPLv3 o posterior). Esta guía no promete FPS: en la máquina donde se escribió no había MSVC, SDK de Vulkan ni la Vega 8.
-
-Sigue primero la guía upstream, que es la que manda si algo de aquí queda corto:
-
-- `docs/Build.md` en este mismo repositorio.
+KARVEX es un fork de Eden (GPLv3 o posterior). La referencia general sigue en `docs/Build.md` y `docs/Deps.md`. Esta guía recoge el camino que se probó con este código.
 
 ## Qué no hacer
 
 - No actives `ENABLE_UPDATE_CHECKER`. El CMake de KARVEX lo vuelve a apagar: ese actualizador descarga builds oficiales de Eden y sustituiría este fork.
 - No copies `prod.keys`, firmware ni juegos al repositorio.
-- No actives frame generation para “ganar FPS”. En esta edición queda apagado a propósito.
+- No actives frame generation para “ganar FPS”.
 - No cambies el nombre de las carpetas de partidas.
 
 ## Herramientas
 
-Las que pide Eden para Windows: CMake 4.5 o más nuevo si compilas el frontend Qt, Visual Studio 2022 (o el compilador que fije `docs/Build.md`), Git, el Windows SDK y el Vulkan SDK del fabricante. El driver es el Adrenalin que ya tengas; no se instala otro desde aquí.
+- Generador **Ninja**. El generador de Visual Studio no sirve para los módulos C++20 de este árbol.
+- **CMake 4.5 o superior** para el frontend Qt.
+- **GCC 16+** en MSYS2 UCRT64, o **clang-cl 23+** con las herramientas de Visual Studio. El compilador MSVC (`cl.exe`) no está soportado.
+- Git. Con clang-cl hace falta además el Vulkan SDK.
 
-## Configurar
+La combinación probada fue MSYS2 UCRT64, GCC 16.2.0 y CMake 4.5.2. La ruta con clang-cl no se probó.
 
-Desde la raíz del repo, en un preset o carpeta de build nueva (no reutilices una caché de otro compilador):
+## Dependencias en MSYS2 UCRT64
 
-```bat
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DENABLE_QT=ON -DENABLE_UPDATE_CHECKER=OFF
-cmake --build build --config Release
+Abre la terminal **MSYS2 UCRT64** y actualiza el sistema con `pacman -Syu`. Después:
+
+```sh
+pacman -S --needed git make autoconf libtool automake-wrapper jq patch pactoys
+pacboy -S --needed toolchain:p ninja:p cmake:p nasm:p qt6-base:p qt6-charts:p qt6-tools:p qt6-svg:p \
+  vulkan-memory-allocator:p vulkan-devel:p vulkan-loader:p glslang:p spirv-tools:p spirv-headers:p \
+  boost:p lz4:p zlib:p zstd:p enet:p opus:p libusb:p openssl:p sdl3:p ffmpeg:p catch:p quazip-qt6:p
 ```
 
-Si `docs/Build.md` indica otro generador o `YUZU_USE_BUNDLED_QT`, usa ese. No inventes opciones que no estén en el `CMakeLists.txt`.
+## Configurar y compilar
 
-El título de la ventana debe salir como KARVEX porque `REPO_NAME` está fijado en `CMakeModules/GenerateSCMRev.cmake`. El ejecutable puede seguir llamándose `eden.exe`: no se renombró para no romper rutas del actualizador y de la instalación upstream.
+Usa una carpeta de build nueva si cambias de compilador.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DYUZU_TESTS=ON -DYUZU_ROOM_STANDALONE=OFF
+cmake --build build --target yuzu tests
+```
+
+Con clang-cl, desde una consola de desarrollo x64 de Visual Studio, añade `-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl` al configurar.
+
+Opcional: `-DKARVEX_X86_64_V3=ON` genera un binario para x86-64-v3 ajustado a Zen 3. Está apagado por defecto y esa variante no se ha compilado.
+
+Los binarios quedan en `build/bin/eden.exe` y `build/bin/tests.exe`. El ejecutable conserva el nombre `eden.exe`; el título de la ventana dice KARVEX.
+
+### Si falla la descarga de zonas horarias
+
+En la máquina de prueba la descarga de `tzdb` desde `git.eden-emu.dev` devolvió 403. Se resolvió indicando una copia local con `-DYUZU_TZDB_PATH=C:/ruta/tz`. Esa carpeta debe contener `zoneinfo/` y también archivos de zona en su raíz. Si la raíz queda vacía, la compilación falla con `-Werror` por una función sin usar en `nx_tzdb/base.h`. Tras corregir la carpeta, borra `build/externals/nx_tzdb/include` para regenerar las cabeceras.
+
+## Ejecutar
+
+Desde la misma terminal UCRT64:
+
+```sh
+./build/bin/tests.exe
+./build/bin/tests.exe "[karvex],[shader]"
+QT_PLUGIN_PATH="$PWD/build/bin/plugins" ./build/bin/eden.exe
+```
+
+Para abrir `eden.exe` fuera de MSYS2, copia junto al ejecutable `libstdc++-6.dll`, `libgcc_s_seh-1.dll` y `libwinpthread-1.dll` desde `C:\msys64\ucrt64\bin`, y define `QT_PLUGIN_PATH` apuntando a la carpeta `plugins`.
+
+El aviso de `dxcompiler.dll` y `dxil.dll` al final del build solo afecta a Direct3D 12.
+
+En Windows Server falta `wlanapi.dll`. Se obtiene activando la característica `WirelessNetworking`.
+
+## Uso
+
+- Las opciones KARVEX están en **Ajustes** dentro de la biblioteca. Se guardan en la sección `[Miscellaneous]` de `qt-config.ini`.
+- **Modo de referencia** (`karvex_reference_mode=true`) apaga todas las opciones del motor a la vez.
+- La vista clásica vuelve desde el menú **KARVEX → Biblioteca KARVEX** o desde **Ajustes → General → Usar vista clásica**.
+- Una carpeta `user` junto a `eden.exe` mantiene configuración, cachés y partidas separadas de una instalación de Eden existente.
 
 ## Después de compilar
 
-1. Arranque en vacío: la ventana abre, Acerca de dice KARVEX basado en Eden, y no aparece un aviso de actualización.
-2. Ajustes gráficos de referencia: resolución 1x, anti-aliasing None, sin FSR, frame generation off.
-3. Si más adelante quieres el perfil “Mejorado”, cámbialo tú en esos mismos ajustes (SMAA y filtro FSR). No está aplicado solo.
-4. Anota en `PROGRESO-OPTIMIZACION.md` el resultado real: compiló o no, y el error literal. Sin una escena repetible no hace falta apuntar FPS.
+Sigue `PRUEBAS-PENDIENTES.md` y anota el resultado real en `PROGRESO-OPTIMIZACION.md`.

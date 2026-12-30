@@ -415,6 +415,9 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     if (Settings::values.resolution_info.active) {
         Optimization::RescalingPass(program);
     }
+    if (Settings::KarvexValue(Settings::values.karvex_shader_cse)) {
+        Optimization::CommonSubexpressionEliminationPass(program);
+    }
     Optimization::DeadCodeEliminationPass(program);
     TightenOutputVertices(program);
     if (Settings::values.renderer_debug) {
@@ -455,6 +458,9 @@ IR::Program MergeDualVertexPrograms(IR::Program& vertex_a, IR::Program& vertex_b
 
     Optimization::JoinTextureInfo(result.info, vertex_b.info);
     Optimization::JoinStorageInfo(result.info, vertex_b.info);
+    if (Settings::KarvexValue(Settings::values.karvex_shader_cse)) {
+        Optimization::CommonSubexpressionEliminationPass(result);
+    }
     Optimization::DeadCodeEliminationPass(result);
     if (Settings::values.renderer_debug) {
         Optimization::VerificationPass(result);

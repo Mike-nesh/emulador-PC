@@ -23,6 +23,7 @@
 #include "common/scope_exit.h"
 
 #include "video_core/buffer_cache/buffer_base.h"
+#include "video_core/karvex/memory_budget.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
@@ -600,6 +601,7 @@ private:
     u64 total_used_memory = 0;
     u64 minimum_memory = 0;
     u64 critical_memory = 0;
+    Karvex::MemoryPressureState karvex_pressure{};
     BufferId inline_buffer_id;
 #ifdef YUZU_LEGACY
     bool immediately_free = false;

@@ -11,6 +11,7 @@
 
 #include "core/arm/arm_interface.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+#include "core/karvex/cpu_tuning.h"
 
 import common.memory;
 
@@ -101,6 +102,7 @@ private:
     std::optional<DynarmicCallbacks32> m_cb{};
     std::shared_ptr<DynarmicCP15> m_cp15{};
     std::size_t m_core_index{};
+    bool m_karvex_cpu_tuning{};
 
     std::optional<Dynarmic::A32::Jit> m_jit{};
 

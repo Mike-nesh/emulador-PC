@@ -365,6 +365,7 @@ ArmDynarmic32::ArmDynarmic32(System& system, bool uses_wall_clock, Kernel::KProc
     : ArmInterface{uses_wall_clock}, m_system{system}, m_exclusive_monitor{exclusive_monitor}
     , m_cb(std::make_optional<DynarmicCallbacks32>(*this, process))
     , m_cp15(std::make_shared<DynarmicCP15>(*this)), m_core_index{core_index}
+    , m_karvex_cpu_tuning{Settings::KarvexValue(Settings::values.karvex_cpu_tuning)}
 {
     auto& page_table_impl = process->GetPageTable().GetBasePageTable().GetImpl();
     MakeJit(&page_table_impl);
@@ -418,7 +419,10 @@ void ArmDynarmic32::ClearInstructionCache() {
 }
 
 void ArmDynarmic32::InvalidateCacheRange(u64 addr, std::size_t size) {
-    m_cb->last_code_addr = u64(-1);
+    if (!m_karvex_cpu_tuning ||
+        Core::Karvex::ShouldDropCodePageCache(m_cb->last_code_addr, addr, size)) {
+        m_cb->last_code_addr = u64(-1);
+    }
     m_jit->InvalidateCacheRange(static_cast<u32>(addr), size);
 }
 

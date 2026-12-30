@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -24,6 +25,7 @@
 #ifdef HAS_RESHADE
 #include "video_core/post_processing/fx_chain.h"
 #endif
+#include "video_core/karvex/present_policy.h"
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
 #include "video_core/renderer_vulkan/vk_blit_screen.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -47,6 +49,57 @@ import common.frontend;
 
 namespace Vulkan {
 namespace {
+
+Layout::FramebufferLayout KarvexPresentLayout(const Layout::FramebufferLayout& layout,
+                                              Karvex::HysteresisState& hysteresis,
+                                              std::chrono::steady_clock::time_point& last_composite,
+                                              bool& have_composite_time) {
+    const int cap = Settings::KarvexValue(Settings::values.karvex_output_height);
+    const bool dynamic = Settings::KarvexValue(Settings::values.karvex_dynamic_output);
+    if (cap <= 0 && !dynamic) {
+        have_composite_time = false;
+        Karvex::ResetHysteresis(hysteresis, layout.height);
+        return layout;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    float frame_ms = 0.0f;
+    if (have_composite_time) {
+        frame_ms = std::chrono::duration<float, std::milli>(now - last_composite).count();
+    }
+    last_composite = now;
+    have_composite_time = true;
+
+    const std::uint32_t max_height = Karvex::CapOutputHeight(layout.height, cap);
+    std::uint32_t target_height = max_height;
+    if (dynamic) {
+        target_height = Karvex::UpdateOutputHysteresis(hysteresis, max_height, frame_ms);
+    } else {
+        Karvex::ResetHysteresis(hysteresis, max_height);
+    }
+    if (target_height == 0 || target_height >= layout.height) {
+        return layout;
+    }
+
+    const Karvex::PresentLayout scaled = Karvex::ScalePresentLayout(
+        {
+            .window = {layout.width, layout.height},
+            .screen = {layout.screen.left, layout.screen.top, layout.screen.right,
+                       layout.screen.bottom},
+        },
+        target_height);
+
+    Layout::FramebufferLayout out = layout;
+    out.width = scaled.window.width;
+    out.height = scaled.window.height;
+    out.screen.left = scaled.screen.left;
+    out.screen.top = scaled.screen.top;
+    out.screen.right = scaled.screen.right;
+    out.screen.bottom = scaled.screen.bottom;
+    return out;
+}
+
+
 
 constexpr VkExtent2D CaptureImageSize{
     .width = VideoCore::Capture::LinearWidth,
@@ -227,9 +280,12 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     RenderScreenshot(framebuffers);
     Frame* frame = present_manager.GetRenderFrame();
 
+    const Layout::FramebufferLayout present_layout =
+        KarvexPresentLayout(render_window.GetFramebufferLayout(), output_hysteresis, last_composite,
+                            have_composite_time);
+
     scheduler.RequestOutsideRenderPassOperationContext();
-    blit_swapchain.DrawToFrame(device, rasterizer, frame, framebuffers,
-                               render_window.GetFramebufferLayout(),
+    blit_swapchain.DrawToFrame(device, rasterizer, frame, framebuffers, present_layout,
                                present_manager.SwapchainImageCount(),
                                swapchain.GetImageViewFormat());
 
@@ -242,7 +298,7 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     const size_t generated_frames = frame_gen.GeneratedFrameCount();
     for (size_t generation = 0; generation < generated_frames; ++generation) {
         Frame* generated = present_manager.GetRenderFrame();
-        blit_swapchain.PrepareFrame(device, generated, render_window.GetFramebufferLayout());
+        blit_swapchain.PrepareFrame(device, generated, present_layout);
         frame_gen.GenerateInto(device, generated, generation);
         scheduler.Flush(*generated->render_ready);
         present_manager.Present(generated);

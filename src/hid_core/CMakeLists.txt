@@ -39,5 +39,8 @@ else()
         $<$<CXX_COMPILER_ID:Clang>:-fsized-deallocation>)
 endif()
 
+file(GLOB KARVEX_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.h")
+target_sources(hid_core PRIVATE ${KARVEX_SOURCES})
+
 create_target_directory_groups(hid_core)
 target_link_libraries(hid_core PUBLIC common)

@@ -10,6 +10,7 @@
 #include <vector>
 
 
+#include "video_core/karvex/memory_budget.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -101,7 +102,7 @@ private:
 
     void ReleaseCache(MemoryUsage usage);
 
-    void ReleaseLevel(StagingBuffersCache& cache, size_t log2);
+    void ReleaseLevel(StagingBuffersCache& cache, size_t log2, size_t deletions_per_tick);
     size_t Region(size_t iter) const noexcept {
         return iter / region_size;
     }
@@ -126,6 +127,7 @@ private:
     StagingBuffersCache download_cache;
 
     size_t current_delete_level = 0;
+    Karvex::MemoryPressureState karvex_pressure{};
     u64 oversized_upload_levels{};
     u64 buffer_index = 0;
     u64 unique_ids{};

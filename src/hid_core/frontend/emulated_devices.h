@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "hid_core/hid_types.h"
+#include "hid_core/karvex/short_press.h"
 
 import common;
 import common.types;
@@ -123,11 +124,15 @@ public:
     /// Returns the latest status of button input from the keyboard
     KeyboardKey GetKeyboard() const;
 
+    KeyboardKey SampleKeyboard() const;
+
     /// Returns the latest status of button input from the keyboard modifiers
     KeyboardModifier GetKeyboardModifier() const;
 
     /// Returns the latest status of button input from the mouse
     MouseButton GetMouseButtons() const;
+
+    MouseButton SampleMouseButtons() const;
 
     /// Returns the latest mouse coordinates
     MousePosition GetMousePosition() const;
@@ -207,6 +212,9 @@ private:
 
     // Stores the current status of all external device input
     DeviceStatus device_status;
+
+    mutable Karvex::KeyboardQueue karvex_keyboard_queue;
+    mutable Karvex::MaskQueue karvex_mouse_queue;
 };
 
 } // namespace Core::HID

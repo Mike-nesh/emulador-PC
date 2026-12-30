@@ -148,8 +148,10 @@ void BlitScreen::DrawToFrame(const Device& device, RasterizerVulkan& rasterizer,
         .height = layout.screen.GetHeight(),
     };
 
-    if (layers.size() != framebuffers.size()) {
+    if (layers.size() != framebuffers.size() || layer_output_size.width != window_size.width ||
+        layer_output_size.height != window_size.height) {
         layers.clear();
+        layer_output_size = window_size;
         for (size_t i = 0; i < framebuffers.size(); ++i) {
             layers.emplace_back(device, memory_allocator, scheduler, device_memory, image_count,
                                 window_size, window_adapt->GetDescriptorSetLayout(), filters);

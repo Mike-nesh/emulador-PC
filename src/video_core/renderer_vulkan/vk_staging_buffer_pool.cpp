@@ -13,6 +13,7 @@
 
 #include "common/assert.h"
 
+#include "video_core/karvex/memory_budget.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -20,6 +21,7 @@
 
 import common.alignment;
 import common.bit;
+import common.settings;
 import common.types;
 import common;
 
@@ -229,7 +231,7 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
     // Reuse is tried first; reclaim completed oversized uploads before allocating more staging.
     for (u64 levels = oversized_upload_levels; levels != 0; levels &= levels - 1) {
         const auto level = std::countr_zero(levels);
-        ReleaseLevel(upload_cache, level);
+        ReleaseLevel(upload_cache, level, 16);
         if (upload_cache[level].entries.empty()) {
             oversized_upload_levels &= ~(u64{1} << level);
         }
@@ -276,11 +278,21 @@ StagingBufferPool::StagingBuffersCache& StagingBufferPool::GetCache(MemoryUsage 
 }
 
 void StagingBufferPool::ReleaseCache(MemoryUsage usage) {
-    ReleaseLevel(GetCache(usage), current_delete_level);
+    size_t deletions = Karvex::StagingDeletionsPerTick(false);
+    if (Settings::KarvexValue(Settings::values.karvex_memory_budget)) {
+        u64 budget = 0;
+        u64 usage_bytes = 0;
+        device.GetMemoryBudgetAndUsage(budget, usage_bytes);
+        const Karvex::MemoryThresholds thresholds =
+            Karvex::ComputeMemoryThresholds(budget, usage_bytes, karvex_pressure);
+        deletions = Karvex::StagingDeletionsPerTick(
+            Karvex::StagingTrimAggressive(thresholds, usage_bytes) || karvex_pressure.high);
+    }
+    ReleaseLevel(GetCache(usage), current_delete_level, deletions);
 }
 
-void StagingBufferPool::ReleaseLevel(StagingBuffersCache& cache, size_t log2) {
-    constexpr size_t deletions_per_tick = 16;
+void StagingBufferPool::ReleaseLevel(StagingBuffersCache& cache, size_t log2,
+                                     size_t deletions_per_tick) {
     auto& staging = cache[log2];
     auto& entries = staging.entries;
     const size_t old_size = entries.size();

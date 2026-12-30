@@ -478,6 +478,9 @@ endif()
 # Remember that the linker is incredibly stupid.
 target_link_libraries(yuzu PRIVATE OpenSSL::SSL OpenSSL::Crypto SDL3::SDL3)
 
+file(GLOB KARVEX_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.h")
+target_sources(yuzu PRIVATE ${KARVEX_SOURCES})
+
 create_target_directory_groups(yuzu)
 
 # Small updater shim.

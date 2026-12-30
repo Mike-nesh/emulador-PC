@@ -10,6 +10,7 @@
 #include <limits>
 #include <optional>
 #include <bit>
+#include <span>
 #include <boost/container/small_vector.hpp>
 
 #include "video_core/control/channel_state.h"
@@ -20,6 +21,8 @@
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/texture_cache/texture_cache_base.h"
+#include "video_core/karvex/memory_budget.h"
+#include "video_core/karvex/texture_policy.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/textures/decoders.h"
 
@@ -139,7 +142,21 @@ void TextureCache<P>::RunGarbageCollector() {
             return false;
         }
         const bool must_download = IsDownloadable(image) && False(image.flags & ImageFlagBits::BadOverlap);
-        if ((!aggressive_mode && True(image.flags & ImageFlagBits::CostlyLoad)) || (!high_priority_mode && must_download)) {
+        const Karvex::EvictionDesc eviction{
+            .costly_load = True(image.flags & ImageFlagBits::CostlyLoad),
+            .converted = True(image.flags & ImageFlagBits::Converted),
+            .must_download = must_download,
+            .aggressive = aggressive_mode,
+            .high_priority = high_priority_mode,
+            .cost_aware = Settings::KarvexValue(Settings::values.karvex_cost_aware_textures),
+            .size_bytes = (std::max)(image.guest_size_bytes, image.unswizzled_size_bytes),
+        };
+        if (Settings::KarvexValue(Settings::values.karvex_cost_aware_textures)) {
+            if (Karvex::ShouldSkipTextureEviction(eviction)) {
+                return false;
+            }
+        } else if ((!aggressive_mode && True(image.flags & ImageFlagBits::CostlyLoad)) ||
+                   (!high_priority_mode && must_download)) {
             return false;
         }
         if (must_download) {
@@ -176,6 +193,24 @@ void TextureCache<P>::TickFrame() {
     // If we can obtain the memory info, use it instead of the estimate.
     if (runtime.CanReportMemoryUsage()) {
         total_used_memory = runtime.GetDeviceMemoryUsage();
+    }
+    if (Settings::KarvexValue(Settings::values.karvex_memory_budget)) {
+        u64 budget = runtime.GetDeviceLocalMemory();
+        u64 usage = total_used_memory;
+        if constexpr (requires(Runtime& rt, u64& b, u64& u) { rt.GetMemoryBudgetAndUsage(b, u); }) {
+            runtime.GetMemoryBudgetAndUsage(budget, usage);
+            if (usage == 0) {
+                usage = total_used_memory;
+            }
+        }
+        const Karvex::MemoryThresholds thresholds =
+            Karvex::ComputeMemoryThresholds(budget, usage, karvex_pressure);
+        if (thresholds.expected != 0) {
+            expected_memory = thresholds.expected;
+            critical_memory = thresholds.critical;
+            minimum_memory = thresholds.minimum;
+            total_used_memory = usage;
+        }
     }
     if (total_used_memory > minimum_memory) {
         RunGarbageCollector();
@@ -647,9 +682,13 @@ bool TextureCache<P>::IsDownloadable(const ImageBase& image) const noexcept {
 
 template <class P>
 void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
+    const bool precise = Settings::KarvexValue(Settings::values.karvex_precise_readback);
     boost::container::small_vector<ImageId, 16> images;
-    ForEachImageInRegion(cpu_addr, size, [this, &images](ImageId image_id, ImageBase& image) {
+    ForEachImageInRegion(cpu_addr, size, [this, &images, precise](ImageId image_id, ImageBase& image) {
         if (!IsDownloadable(image)) {
+            return;
+        }
+        if (precise && False(image.flags & ImageFlagBits::GpuModified)) {
             return;
         }
         image.flags &= ~ImageFlagBits::GpuModified;
@@ -661,14 +700,40 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
     std::ranges::sort(images, [this](ImageId lhs, ImageId rhs) {
         return slot_images[lhs].modification_tick < slot_images[rhs].modification_tick;
     });
+    if (!precise) {
+        for (const ImageId image_id : images) {
+            Image& image = slot_images[image_id];
+            auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
+            const auto copies = FullDownloadCopies(image.info);
+            image.DownloadMemory(map, copies);
+            runtime.Finish();
+            SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, map.mapped_span,
+                         swizzle_data_buffer);
+        }
+        return;
+    }
+    size_t total_size_bytes = 0;
+    for (const ImageId image_id : images) {
+        total_size_bytes += slot_images[image_id].unswizzled_size_bytes;
+    }
+    auto download_map = runtime.DownloadStagingBuffer(total_size_bytes);
+    const size_t original_offset = download_map.offset;
     for (const ImageId image_id : images) {
         Image& image = slot_images[image_id];
-        auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
         const auto copies = FullDownloadCopies(image.info);
-        image.DownloadMemory(map, copies);
-        runtime.Finish();
-        SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, map.mapped_span,
+        image.DownloadMemory(download_map, copies);
+        download_map.offset += image.unswizzled_size_bytes;
+    }
+    runtime.Finish();
+    download_map.offset = original_offset;
+    std::span<u8> download_span = download_map.mapped_span;
+    for (const ImageId image_id : images) {
+        const ImageBase& image = slot_images[image_id];
+        const auto copies = FullDownloadCopies(image.info);
+        SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span,
                      swizzle_data_buffer);
+        download_map.offset += image.unswizzled_size_bytes;
+        download_span = download_span.subspan(image.unswizzled_size_bytes);
     }
 }
 
@@ -2210,7 +2275,12 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     if ((IsPixelFormatASTC(image.info.format) &&
          True(image.flags & ImageFlagBits::AcceleratedUpload)) ||
         True(image.flags & ImageFlagBits::Converted)) {
-        tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
+        if (Settings::KarvexValue(Settings::values.karvex_safe_recompression) &&
+            True(image.flags & ImageFlagBits::Converted)) {
+            tentative_size = image.converted_size_bytes;
+        } else {
+            tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
+        }
     }
     total_used_memory += Common::AlignUp(tentative_size, 1024);
     image.lru_index = lru_cache.Insert(image_id, frame_tick);
@@ -2400,7 +2470,12 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     if ((IsPixelFormatASTC(image.info.format) &&
          True(image.flags & ImageFlagBits::AcceleratedUpload)) ||
         True(image.flags & ImageFlagBits::Converted)) {
-        tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
+        if (Settings::KarvexValue(Settings::values.karvex_safe_recompression) &&
+            True(image.flags & ImageFlagBits::Converted)) {
+            tentative_size = image.converted_size_bytes;
+        } else {
+            tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
+        }
     }
     total_used_memory -= Common::AlignUp(tentative_size, 1024);
     const GPUVAddr gpu_addr = image.gpu_addr;

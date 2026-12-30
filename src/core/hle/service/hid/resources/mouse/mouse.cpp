@@ -47,7 +47,7 @@ void Mouse::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     next_state.sampling_number = last_entry.sampling_number + 1;
 
     if (Settings::values.mouse_enabled) {
-        const auto& mouse_button_state = emulated_devices->GetMouseButtons();
+        const auto mouse_button_state = emulated_devices->SampleMouseButtons();
         const auto& mouse_position_state = emulated_devices->GetMousePosition();
         const auto& mouse_wheel_state = emulated_devices->GetMouseWheel();
         next_state.attribute.is_connected.Assign(1);

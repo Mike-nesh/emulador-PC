@@ -14,6 +14,7 @@
 #include <memory>
 #include <span>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 #include <bit>
 #include <numeric>
@@ -27,6 +28,8 @@
 
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/karvex/cache_policy.h"
+#include "video_core/karvex/cache_warmup.h"
 #include "video_core/memory_manager.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
@@ -53,6 +56,7 @@
 import common.hash;
 import common.thread;
 import common.fs;
+import common.settings;
 import common;
 
 namespace Vulkan {
@@ -315,17 +319,15 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
 size_t GetTotalPipelineWorkers() {
     const size_t max_core_threads =
         std::max<size_t>(static_cast<size_t>(std::thread::hardware_concurrency()), 2ULL) - 1ULL;
+    size_t original = max_core_threads;
 #ifdef __ANDROID__
     const int configured = AndroidSettings::values.pipeline_worker_count.GetValue();
     const int clamped = std::clamp(configured, 2, 8);
     const size_t desired = static_cast<size_t>(clamped);
-    if (desired == 0) {
-        return 1ULL;
-    }
-    return std::min(max_core_threads, desired);
-#else
-    return max_core_threads;
+    original = desired == 0 ? 1ULL : std::min(max_core_threads, desired);
 #endif
+    return Karvex::CapPipelineWorkers(
+        original, Settings::KarvexValue(Settings::values.karvex_pipeline_workers));
 }
 
 } // Anonymous namespace
@@ -585,7 +587,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
 }
 
 PipelineCache::~PipelineCache() {
-    if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
+    if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty() &&
+        !device.DriverCacheWritesBlocked()) {
         SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
                                      CACHE_VERSION);
     }
@@ -711,7 +714,8 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     }
     if (!pipeline_cache_filename.empty()) {
         serialization_thread.WaitForRequests();
-        if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
+        if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty() &&
+            !device.DriverCacheWritesBlocked()) {
             SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
                                          CACHE_VERSION);
         }
@@ -727,9 +731,30 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
 
     if (use_vulkan_pipeline_cache) {
         vulkan_pipeline_cache_filename = base_dir / "vulkan_pipelines.bin";
+        device.SetActiveDriverCacheFile(vulkan_pipeline_cache_filename);
         vulkan_pipeline_cache =
             LoadVulkanPipelineCache(vulkan_pipeline_cache_filename, CACHE_VERSION);
     }
+
+    const bool warmup = Settings::KarvexValue(Settings::values.karvex_pipeline_warmup);
+    Karvex::GuestWarmupCaps warmup_caps{
+        .extended_dynamic_state = dynamic_features.has_extended_dynamic_state,
+        .extended_dynamic_state_2 = dynamic_features.has_extended_dynamic_state_2,
+        .extended_dynamic_state_2_logic_op = dynamic_features.has_extended_dynamic_state_2_logic_op,
+        .extended_dynamic_state_3_blend = dynamic_features.has_extended_dynamic_state_3_blend,
+        .extended_dynamic_state_3_enables = dynamic_features.has_extended_dynamic_state_3_enables,
+        .color_write_enable = dynamic_features.has_color_write_enable,
+        .dynamic_vertex_input = dynamic_features.has_dynamic_vertex_input,
+        .provoking_vertex_last = dynamic_features.has_provoking_vertex_last_mode,
+        .transform_feedback_provoking = dynamic_features.has_provoking_vertex_tf_preserve,
+        .driver_id = dynamic_features.driver_id,
+        .driver_version = dynamic_features.driver_version,
+    };
+    if (warmup) {
+        Karvex::CompactVulkanGuestCache(pipeline_cache_filename, CACHE_VERSION, warmup_caps);
+    }
+    std::unordered_set<GraphicsPipelineCacheKey> warmed_graphics;
+    std::unordered_set<ComputePipelineCacheKey> warmed_compute;
 
     struct {
         std::mutex mutex;
@@ -745,6 +770,9 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     const auto load_compute{[&](std::ifstream& file, FileEnvironment env) {
         ComputePipelineCacheKey key;
         file.read(reinterpret_cast<char*>(&key), sizeof(key));
+        if (warmup && !warmed_compute.insert(key).second) {
+            return;
+        }
 
         workers.QueueWork([this, key, env_ = std::move(env), &state, &callback]() mutable {
             ShaderPools pools;
@@ -764,32 +792,40 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         GraphicsPipelineCacheKey key;
         file.read(reinterpret_cast<char*>(&key), sizeof(key));
 
-        if ((key.state.extended_dynamic_state != 0) !=
-                dynamic_features.has_extended_dynamic_state ||
-            (key.state.extended_dynamic_state_2 != 0) !=
-                dynamic_features.has_extended_dynamic_state_2 ||
-            (key.state.extended_dynamic_state_2_logic_op != 0) !=
-                dynamic_features.has_extended_dynamic_state_2_logic_op ||
-            (key.state.extended_dynamic_state_3_blend != 0) !=
-                dynamic_features.has_extended_dynamic_state_3_blend ||
-            (key.state.extended_dynamic_state_3_enables != 0) !=
-                dynamic_features.has_extended_dynamic_state_3_enables ||
-            (key.state.color_write_enable_dynamic != 0) !=
-                dynamic_features.has_color_write_enable ||
-            (key.state.dynamic_vertex_input != 0) !=
-                dynamic_features.has_dynamic_vertex_input) {
+        if (warmup) {
+            if (!Karvex::GuestGraphicsKeyUsable(key.state, warmup_caps)) {
+                return;
+            }
+            Karvex::RewriteGuestDriverIdentity(key.state, warmup_caps);
+            if (!warmed_graphics.insert(key).second) {
+                return;
+            }
+        } else if ((key.state.extended_dynamic_state != 0) !=
+                       dynamic_features.has_extended_dynamic_state ||
+                   (key.state.extended_dynamic_state_2 != 0) !=
+                       dynamic_features.has_extended_dynamic_state_2 ||
+                   (key.state.extended_dynamic_state_2_logic_op != 0) !=
+                       dynamic_features.has_extended_dynamic_state_2_logic_op ||
+                   (key.state.extended_dynamic_state_3_blend != 0) !=
+                       dynamic_features.has_extended_dynamic_state_3_blend ||
+                   (key.state.extended_dynamic_state_3_enables != 0) !=
+                       dynamic_features.has_extended_dynamic_state_3_enables ||
+                   (key.state.color_write_enable_dynamic != 0) !=
+                       dynamic_features.has_color_write_enable ||
+                   (key.state.dynamic_vertex_input != 0) !=
+                       dynamic_features.has_dynamic_vertex_input) {
             return;
-        }
+        } else {
+            const bool key_requests_provoking_last = key.state.provoking_vertex_last != 0;
+            if (key_requests_provoking_last && !dynamic_features.has_provoking_vertex_last_mode) {
+                return;
+            }
 
-        const bool key_requests_provoking_last = key.state.provoking_vertex_last != 0;
-        if (key_requests_provoking_last && !dynamic_features.has_provoking_vertex_last_mode) {
-            return;
-        }
-
-        const bool key_uses_transform_feedback = key.state.xfb_enabled != 0;
-        if (key_uses_transform_feedback && key_requests_provoking_last &&
-            !dynamic_features.has_provoking_vertex_tf_preserve) {
-            return;
+            const bool key_uses_transform_feedback = key.state.xfb_enabled != 0;
+            if (key_uses_transform_feedback && key_requests_provoking_last &&
+                !dynamic_features.has_provoking_vertex_tf_preserve) {
+                return;
+            }
         }
 
         workers.QueueWork([this, key, envs_ = std::move(envs), &state, &callback]() mutable {
@@ -824,7 +860,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
 
     workers.WaitForRequests(stop_loading);
 
-    if (use_vulkan_pipeline_cache) {
+    if (use_vulkan_pipeline_cache && !device.DriverCacheWritesBlocked()) {
         SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
                                      CACHE_VERSION);
         size_t size = 0;
@@ -839,7 +875,8 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
 }
 
 void PipelineCache::QueueVulkanPipelineCacheFlush() {
-    if (!use_vulkan_pipeline_cache || vulkan_pipeline_cache_filename.empty()) {
+    if (!use_vulkan_pipeline_cache || vulkan_pipeline_cache_filename.empty() ||
+        device.DriverCacheWritesBlocked()) {
         return;
     }
     if (++pipelines_since_flush < VULKAN_CACHE_FLUSH_PIPELINES) {
@@ -858,8 +895,10 @@ void PipelineCache::QueueVulkanPipelineCacheFlush() {
     pipelines_since_flush = 0;
     last_flush = now;
     serialization_thread.QueueWork([this] {
-        SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
-                                     CACHE_VERSION);
+        if (!device.DriverCacheWritesBlocked()) {
+            SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
+                                         CACHE_VERSION);
+        }
         size_t size = 0;
         vulkan_pipeline_cache.Read(&size, nullptr);
         last_cache_size.store(size, std::memory_order_relaxed);
@@ -1173,7 +1212,34 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
 void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& filename,
                                                  const vk::PipelineCache& pipeline_cache,
                                                  u32 cache_version) try {
-    const auto tmp = filename.parent_path() / (filename.filename().string() + ".tmp");
+    if (device.DriverCacheWritesBlocked()) {
+        return;
+    }
+    size_t cache_size = 0;
+    std::vector<char> cache_data;
+    if (pipeline_cache) {
+        pipeline_cache.Read(&cache_size, nullptr);
+        cache_data.resize(cache_size);
+        pipeline_cache.Read(&cache_size, cache_data.data());
+    }
+
+    if (!Settings::KarvexValue(Settings::values.karvex_safe_cache)) {
+        std::ofstream file(filename, std::ios::binary);
+        file.exceptions(std::ifstream::failbit);
+        if (!file.is_open()) {
+            LOG_ERROR(Common_Filesystem, "Failed to open Vulkan driver pipeline cache file {}",
+                      Common::FS::PathToUTF8String(filename));
+            return;
+        }
+        file.write(VULKAN_CACHE_MAGIC_NUMBER.data(), VULKAN_CACHE_MAGIC_NUMBER.size())
+            .write(reinterpret_cast<const char*>(&cache_version), sizeof(cache_version));
+        file.write(cache_data.data(), cache_size);
+        LOG_INFO(Render_Vulkan, "Vulkan driver pipelines cached at: {}",
+                 Common::FS::PathToUTF8String(filename));
+        return;
+    }
+
+    const auto tmp = Karvex::TemporarySibling(filename);
     {
         std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
         file.exceptions(std::ifstream::failbit);
@@ -1184,28 +1250,12 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
         }
         file.write(VULKAN_CACHE_MAGIC_NUMBER.data(), VULKAN_CACHE_MAGIC_NUMBER.size())
             .write(reinterpret_cast<const char*>(&cache_version), sizeof(cache_version));
-
-        size_t cache_size = 0;
-        std::vector<char> cache_data;
-        if (pipeline_cache) {
-            pipeline_cache.Read(&cache_size, nullptr);
-            cache_data.resize(cache_size);
-            pipeline_cache.Read(&cache_size, cache_data.data());
-        }
         file.write(cache_data.data(), static_cast<std::streamsize>(cache_size));
     }
 
-    std::error_code ec;
-    std::filesystem::rename(tmp, filename, ec);
-    if (ec) {
-        std::filesystem::remove(filename, ec);
-        ec.clear();
-        std::filesystem::rename(tmp, filename, ec);
-    }
-    if (ec) {
+    if (!Karvex::ReplaceFileWithTemp(tmp, filename)) {
         LOG_ERROR(Common_Filesystem, "Failed to replace Vulkan driver pipeline cache {}",
                   Common::FS::PathToUTF8String(filename));
-        std::filesystem::remove(tmp, ec);
         return;
     }
 
@@ -1214,8 +1264,15 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
 
 } catch (const std::ios_base::failure& e) {
     LOG_ERROR(Common_Filesystem, "{}", e.what());
-    std::error_code ec;
-    std::filesystem::remove(filename.parent_path() / (filename.filename().string() + ".tmp"), ec);
+    if (Settings::KarvexValue(Settings::values.karvex_safe_cache)) {
+        std::error_code ec;
+        std::filesystem::remove(Karvex::TemporarySibling(filename), ec);
+        return;
+    }
+    if (!Common::FS::RemoveFile(filename)) {
+        LOG_ERROR(Common_Filesystem, "Failed to delete Vulkan driver pipeline cache file {}",
+                  Common::FS::PathToUTF8String(filename));
+    }
 }
 
 vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::path& filename,
@@ -1261,11 +1318,17 @@ vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::
 
         static constexpr size_t header_size = magic_number.size() + sizeof(cache_version);
         const size_t cache_size = static_cast<size_t>(end) - header_size;
+        const bool safe_cache = Settings::KarvexValue(Settings::values.karvex_safe_cache);
+        if (safe_cache && !Karvex::DriverCacheBlobSizeOk(cache_size)) {
+            LOG_INFO(Common_Filesystem, "Vulkan driver pipeline cache size is unusable; deleting it");
+            Common::FS::RemoveFile(filename);
+            return create_pipeline_cache(0, nullptr);
+        }
         std::vector<char> cache_data(cache_size);
         file.read(cache_data.data(), static_cast<std::streamsize>(cache_size));
         file.close();
 
-        if (cache_size == 0 || !device.IsDriverPipelineCacheCompatible(cache_data)) {
+        if (safe_cache && !device.IsDriverPipelineCacheCompatible(cache_data)) {
             LOG_INFO(Common_Filesystem,
                      "Vulkan driver pipeline cache does not match this device; deleting it");
             Common::FS::RemoveFile(filename);
@@ -1275,13 +1338,16 @@ vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::
         LOG_INFO(Render_Vulkan, "Loaded Vulkan driver pipeline cache: {}",
                  Common::FS::PathToUTF8String(filename));
 
-        try {
-            return create_pipeline_cache(cache_size, cache_data.data());
-        } catch (const vk::Exception& exception) {
-            LOG_ERROR(Render_Vulkan, "Driver rejected pipeline cache: {}", exception.what());
-            Common::FS::RemoveFile(filename);
-            return create_pipeline_cache(0, nullptr);
+        if (safe_cache) {
+            try {
+                return create_pipeline_cache(cache_size, cache_data.data());
+            } catch (const vk::Exception& exception) {
+                LOG_ERROR(Render_Vulkan, "Driver rejected pipeline cache: {}", exception.what());
+                Common::FS::RemoveFile(filename);
+                return create_pipeline_cache(0, nullptr);
+            }
         }
+        return create_pipeline_cache(cache_size, cache_data.data());
 
     } catch (const std::ios_base::failure& e) {
         LOG_ERROR(Common_Filesystem, "{}", e.what());

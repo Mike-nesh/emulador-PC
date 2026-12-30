@@ -265,4 +265,7 @@ else()
     )
 endif()
 
+file(GLOB KARVEX_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.h")
+target_sources(shader_recompiler PRIVATE ${KARVEX_SOURCES})
+
 create_target_directory_groups(shader_recompiler)

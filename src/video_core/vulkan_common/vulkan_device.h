@@ -7,6 +7,8 @@
 #pragma once
 
 #include <atomic>
+#include <filesystem>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -320,6 +322,10 @@ public:
 
     /// True when a VkPipelineCache blob header matches this device's vendor, device and cache UUID.
     bool IsDriverPipelineCacheCompatible(std::span<const char> blob) const;
+
+    void SetActiveDriverCacheFile(std::filesystem::path filename) const;
+
+    [[nodiscard]] bool DriverCacheWritesBlocked() const;
 
     bool IsSparseBindingSupported() const {
         return features.features.sparseBinding && graphics_family_sparse_binding;
@@ -977,6 +983,10 @@ FN_MAX_LIMIT_LIST
 
     u64 GetDeviceMemoryUsage() const;
 
+    /// Live heap budget and usage. Uses VK_EXT_memory_budget when present; otherwise
+    /// VMA estimates (heap size as budget, allocated bytes as usage).
+    void GetMemoryBudgetAndUsage(u64& budget, u64& usage) const;
+
     u32 GetSetsPerPool() const {
         return sets_per_pool;
     }
@@ -1255,6 +1265,9 @@ private:
     bool dynamic_state3_alpha_to_one{};
     bool supports_conditional_barriers{};      ///< Allows barriers in conditional control flow.
     mutable std::atomic<size_t> custom_border_color_samplers_used{};
+    mutable std::mutex karvex_cache_mutex;
+    mutable std::filesystem::path active_driver_cache_file;
+    mutable std::atomic_bool driver_cache_writes_blocked{false};
     u64 device_access_memory{};                ///< Total size of device local memory in bytes.
     u32 sets_per_pool{};                       ///< Sets per Description Pool
     NvidiaArchitecture nvidia_arch{NvidiaArchitecture::Arch_AmpereOrNewer};

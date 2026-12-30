@@ -356,6 +356,7 @@ void Config::ReadMiscellaneousValues() {
     BeginGroup(Settings::TranslateCategory(Settings::Category::Miscellaneous));
 
     ReadCategory(Settings::Category::Miscellaneous);
+    ReadCategory(Settings::Category::Karvex);
 
     EndGroup();
 }
@@ -661,6 +662,7 @@ void Config::SaveMiscellaneousValues() {
     BeginGroup(Settings::TranslateCategory(Settings::Category::Miscellaneous));
 
     WriteCategory(Settings::Category::Miscellaneous);
+    WriteCategory(Settings::Category::Karvex);
 
     EndGroup();
 }
