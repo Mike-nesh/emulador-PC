@@ -174,6 +174,10 @@ bool Swapchain::AcquireNextImage() {
     case VK_ERROR_SURFACE_LOST_KHR:
         vk::Check(result);
         break;
+    case VK_ERROR_DEVICE_LOST:
+        device.ReportLoss();
+        vk::Check(result);
+        break;
     default:
         LOG_ERROR(Render_Vulkan, "vkAcquireNextImageKHR returned {}", string_VkResult(result));
         break;
@@ -243,6 +247,10 @@ void Swapchain::Present(VkSemaphore render_semaphore) {
         is_outdated = true;
         break;
     case VK_ERROR_SURFACE_LOST_KHR:
+        vk::Check(result);
+        break;
+    case VK_ERROR_DEVICE_LOST:
+        device.ReportLoss();
         vk::Check(result);
         break;
     default:

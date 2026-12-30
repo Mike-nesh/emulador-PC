@@ -36,7 +36,7 @@ Estado: **código implementado, pendiente de validar**.
 - El blob solo se carga si vendor, device y `pipelineCacheUUID` coinciden. Si el driver lo rechaza, se borra ese binario y se crea uno vacío.
 - `vulkan.bin` recorta un registro cortado en lugar de borrar el archivo. Tope de crecimiento: 512 MiB. No se tocan partidas ni configuración.
 - Al crear el dispositivo se registra en el log si existen `VK_EXT_memory_budget`, `VK_EXT_graphics_pipeline_library` y `VK_KHR_pipeline_binary`. Las dos últimas no se activan.
-- `VK_ERROR_DEVICE_LOST` sigue siendo error crítico. Además se descartan `vulkan_pipelines.bin` y `vulkan_static_pipelines.bin`. El código Maxwell en `vulkan.bin` se conserva.
+- `VK_ERROR_DEVICE_LOST` sigue siendo error crítico. Además se descartan `vulkan_pipelines.bin` y `vulkan_static_pipelines.bin`. El código Maxwell en `vulkan.bin` se conserva. Present y acquire ahora también llaman a `ReportLoss`.
 
 Matriz: `PRUEBAS-PENDIENTES.md`.
 
@@ -64,7 +64,7 @@ Estado: **código implementado, pendiente de validar** (el código es el de Eden
 
 ## A07 · Imagen y ritmo
 
-Estado: **código implementado, pendiente de validar**. El menú KARVEX escribe opciones que ya existían. No cambia la velocidad. Cada perfil apaga `frame_gen`. No compilado.
+Estado: **código implementado, pendiente de validar**. El menú KARVEX y Ajustes gráficos escriben las mismas opciones que ya existían. No cambia la velocidad. Cada perfil apaga `frame_gen`. No compilado.
 
 | Perfil | Qué escribe |
 | --- | --- |

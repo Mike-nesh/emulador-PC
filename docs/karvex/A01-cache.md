@@ -82,7 +82,7 @@ Sigue siendo error crítico. `Device::ReportLoss` ahora, además del log y la es
 
 No borra `vulkan.bin`, partidas ni configuración. No recrea el device.
 
-Llamado y luego `vk::Check` / `throw` en `Scheduler::SubmitExecution`, `PresentManager` y `SamplesQueryCache::Sync`. `Swapchain::Present` y `AcquireNextImage` siguen sin llamar `ReportLoss`.
+Llamado y luego `vk::Check` / `throw` en `Scheduler::SubmitExecution`, `PresentManager`, `SamplesQueryCache::Sync`, `Swapchain::Present` y `Swapchain::AcquireNextImage`.
 
 ## Ya está / falta (después del parche de etapa I)
 
@@ -94,6 +94,6 @@ Llamado y luego `vk::Check` / `throw` en `Scheduler::SubmitExecution`, `PresentM
 | Caché estática | Misma escritura atómica y misma comprobación de UUID |
 | `DEVICE_LOST` | Log crítico. Se descartan los dos blobs del driver. `vulkan.bin` se conserva |
 | GPL / `VK_KHR_pipeline_binary` | Se anotan en el log. No se activan |
-| Present/acquire y `ReportLoss` | Siguen sin llamarlo |
+| Present/acquire y `ReportLoss` | `VK_ERROR_DEVICE_LOST` llama `ReportLoss` |
 
 estado: código implementado, pendiente de validar. Esta máquina no creó un `VkDevice`.

@@ -253,6 +253,10 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
 
     std::map<u32, QWidget*> hold_graphics;
     std::vector<QWidget*> hold_api;
+    ConfigurationShared::Widget* aa_widget = nullptr;
+    ConfigurationShared::Widget* filter_widget = nullptr;
+    ConfigurationShared::Widget* sharpen_widget = nullptr;
+    ConfigurationShared::Widget* frame_gen_widget = nullptr;
 
     for (const auto setting : Settings::values.linkage.by_category[Settings::Category::Renderer]) {
 #ifndef HAS_RESHADE
@@ -340,6 +344,18 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
             // Keep track of the resolution combobox to update other UI tabs that need it
             resolution_combobox = widget->combobox;
             hold_graphics.emplace(setting->Id(), widget);
+        } else if (setting->Id() == Settings::values.anti_aliasing.Id()) {
+            aa_widget = widget;
+            hold_graphics.emplace(setting->Id(), widget);
+        } else if (setting->Id() == Settings::values.scaling_filter.Id()) {
+            filter_widget = widget;
+            hold_graphics.emplace(setting->Id(), widget);
+        } else if (setting->Id() == Settings::values.fsr_sharpening_slider.Id()) {
+            sharpen_widget = widget;
+            hold_graphics.emplace(setting->Id(), widget);
+        } else if (setting->Id() == Settings::values.frame_gen.Id()) {
+            frame_gen_widget = widget;
+            hold_graphics.emplace(setting->Id(), widget);
 #ifdef HAS_RESHADE
         } else if (setting->Id() == Settings::values.post_shader_enabled.Id()) {
             QPushButton* post_shader_button = new QPushButton(tr("Configure Effects..."), widget);
@@ -365,6 +381,87 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
     for (const auto& [id, widget] : hold_graphics) {
         graphics_layout.addWidget(widget);
     }
+
+    auto* profile_row = new QWidget(this);
+    auto* profile_layout = new QHBoxLayout(profile_row);
+    profile_layout->setContentsMargins(0, 0, 0, 0);
+    auto* profile_combo = new QComboBox(profile_row);
+    profile_combo->addItem(tr("Custom"));
+    profile_combo->addItem(tr("Original — 1x, no AA"));
+    profile_combo->addItem(tr("Enhanced — SMAA + FSR, 1x"));
+    profile_combo->addItem(tr("Light — 3/4, no AA"));
+    profile_layout->addWidget(new QLabel(tr("KARVEX profile:"), profile_row));
+    profile_layout->addWidget(profile_combo);
+    if (auto* box = qobject_cast<QBoxLayout*>(&graphics_layout)) {
+        box->insertWidget(0, profile_row);
+    }
+
+    auto select_data = [](QComboBox* box, u32 value) {
+        if (box == nullptr) {
+            return;
+        }
+        for (int i = 0; i < box->count(); ++i) {
+            if (box->itemData(i).toUInt() == value) {
+                box->setCurrentIndex(i);
+                return;
+            }
+        }
+    };
+    auto apply_profile = [=](Settings::ResolutionSetup resolution, Settings::AntiAliasing aa,
+                             Settings::ScalingFilter filter) {
+        select_data(resolution_combobox, static_cast<u32>(resolution));
+        if (aa_widget != nullptr) {
+            select_data(aa_widget->combobox, static_cast<u32>(aa));
+        }
+        if (filter_widget != nullptr) {
+            select_data(filter_widget->combobox, static_cast<u32>(filter));
+        }
+        if (sharpen_widget != nullptr && sharpen_widget->slider != nullptr) {
+            sharpen_widget->slider->setValue(25);
+        }
+        if (frame_gen_widget != nullptr && frame_gen_widget->checkbox != nullptr) {
+            frame_gen_widget->checkbox->setChecked(false);
+        }
+    };
+
+    const auto res = Settings::values.resolution_setup.GetValue();
+    const auto aa = Settings::values.anti_aliasing.GetValue();
+    const auto filter = Settings::values.scaling_filter.GetValue();
+    const bool frame_gen = Settings::values.frame_gen.GetValue();
+    const int sharp = Settings::values.fsr_sharpening_slider.GetValue();
+    int profile_index = 0;
+    if (!frame_gen && res == Settings::ResolutionSetup::Res1X &&
+        aa == Settings::AntiAliasing::None &&
+        filter == Settings::ScalingFilter::NearestNeighbor) {
+        profile_index = 1;
+    } else if (!frame_gen && sharp == 25 && res == Settings::ResolutionSetup::Res1X &&
+               aa == Settings::AntiAliasing::Smaa && filter == Settings::ScalingFilter::Fsr) {
+        profile_index = 2;
+    } else if (!frame_gen && res == Settings::ResolutionSetup::Res3_4X &&
+               aa == Settings::AntiAliasing::None &&
+               filter == Settings::ScalingFilter::NearestNeighbor) {
+        profile_index = 3;
+    }
+    profile_combo->setCurrentIndex(profile_index);
+    connect(profile_combo, QOverload<int>::of(&QComboBox::activated), this,
+            [apply_profile](int index) {
+                switch (index) {
+                case 1:
+                    apply_profile(Settings::ResolutionSetup::Res1X, Settings::AntiAliasing::None,
+                                  Settings::ScalingFilter::NearestNeighbor);
+                    break;
+                case 2:
+                    apply_profile(Settings::ResolutionSetup::Res1X, Settings::AntiAliasing::Smaa,
+                                  Settings::ScalingFilter::Fsr);
+                    break;
+                case 3:
+                    apply_profile(Settings::ResolutionSetup::Res3_4X, Settings::AntiAliasing::None,
+                                  Settings::ScalingFilter::NearestNeighbor);
+                    break;
+                default:
+                    break;
+                }
+            });
 
     for (auto widget : hold_api) {
         api_grid_layout->addWidget(widget);
