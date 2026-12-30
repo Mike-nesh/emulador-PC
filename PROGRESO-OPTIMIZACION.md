@@ -31,7 +31,13 @@ Comandos de línea base (no ejecutados en esta máquina): ver `docs/karvex/COMPI
 
 ## A01 · Vulkan y caché
 
-Estado: **bloqueado** para código nuevo. Lo auditado ya cubre la invalidación por versión de traductor. No se reimplementó. Falta comprobar en el 5700G si el driver Vega expone `VK_EXT_graphics_pipeline_library`, `VK_EXT_memory_budget` y `VK_KHR_pipeline_binary`. Sin ese informe no se activa ninguna ruta nueva.
+Estado: **en curso**. No compilado aquí. Cambios de robustez, sin ruta nueva de GPU:
+
+- `vulkan_pipelines.bin` y `vulkan_static_pipelines.bin` se escriben a `.tmp` y luego se renombran. Un corte ya no trunca el archivo bueno al abrir.
+- Al cargar, el blob del driver se acepta solo si vendor, device y `pipelineCacheUUID` coinciden con el dispositivo. Si el driver lo rechaza, se borra ese binario y se crea caché vacía. No se tocan partidas ni `vulkan.bin` del código Maxwell.
+- `vulkan.bin` (código invitado) sigue en append. Si el último registro está cortado o `num_envs` no está entre 1 y 6, se recorta el archivo hasta el último registro bueno. Ya no se borra la caché entera por un corte.
+- `VK_ERROR_DEVICE_LOST` sigue en el log crítico de Eden. No se borra la caché en cada cuelgue: un device lost no prueba que el archivo esté mal. La escritura atómica cubre el corte a mitad de guardado.
+- Siguen sin usarse `VK_EXT_graphics_pipeline_library` y `VK_KHR_pipeline_binary`. Sin la lista de extensiones de la Vega no se encienden.
 
 ## A02 · Memoria
 
@@ -84,12 +90,12 @@ Hecho:
 - Enlaces del About siguen apuntando al proyecto Eden (atribución). El color de esos enlaces pasa a `#FFB454`.
 - Tema Qt `KARVEX` (`dist/qt_themes/karvex/`, id `karvex`). Es QDarkStyle con paleta grafito/ámbar. Tema por defecto del fork. Quien ya guardó otro tema lo conserva. Licencia MIT del stylesheet original.
 - Menú KARVEX con los tres perfiles visuales. La cuadrícula, lista y carrusel de Eden siguen siendo la biblioteca.
+- Icono geométrico propio en `dist/karvex.ico` (grafito `#171A1E`, ámbar `#FFB454`). Lo usan la ventana Qt y los `.rc` de Windows. `dist/eden.ico` se queda en el árbol y ya no es el icono del ejecutable.
 
 No hecho, y no se finge:
 
-- Pantallas nuevas de héroe, ficha y pie de mando. No se reescribió el frontend.
-- Icono geométrico nuevo. Sigue el icono de Eden.
-- No se hizo reemplazo masivo de la cadena “Eden” en copyrights, rutas, red ni el nombre del usuario de NAND por defecto (`new_user_dialog` sigue creando el perfil `"Eden"` para no tocar partidas).
+- Pantallas nuevas de héroe, ficha y pie de mando. No se reescribió el frontend. La biblioteca que ya trae Eden (lista, cuadrícula, carrusel) sigue siendo la biblioteca.
+- No se hizo reemplazo masivo de la cadena “Eden” en copyrights, rutas, red ni el perfil NAND `"Eden"`.
 - La ventana no se abrió aquí. No hay PASS visual.
 
 ## A11 · Pruebas
@@ -128,8 +134,13 @@ Estado: **en curso**. Este archivo es el informe. La guía de compilación está
 - `docs/karvex/A01-cache.md`, `A03-texturas.md`, `A05-A06-pipelines.md`, `A08-cpu.md`, `A09-input.md` — lectura de código, sin parche de motor.
 - `PROGRESO-OPTIMIZACION.md`
 - `docs/karvex/COMPILAR-WINDOWS.md`
+- `dist/karvex.ico` — marca geométrica. `dist/eden.ico` no se borra.
+- `src/yuzu/yuzu.qrc`, `src/yuzu/yuzu.rc`, `src/yuzu_cmd/yuzu.rc`, `src/dedicated_room/yuzu_room.rc`
+- `src/video_core/shader_environment.cpp` — un registro cortado ya no borra `vulkan.bin` entero.
+- `src/video_core/renderer_vulkan/vk_pipeline_cache.cpp` — escritura atómica y UUID del blob.
+- `src/video_core/vulkan_common/vulkan_device.cpp`, `vulkan_device.h` — la caché estática usa la misma regla.
 
-Nada de `shader_recompiler`, `video_core` ni `dynarmic` se modificó.
+Nada de `shader_recompiler` ni `dynarmic` se modificó. No hay pasada nueva de SPIR-V.
 
 ## Línea B
 

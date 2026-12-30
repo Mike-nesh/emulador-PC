@@ -825,11 +825,21 @@ void Device::LoadStaticPipelineCache() {
         }
         data.resize(total - magic.size() - sizeof(version));
         file.read(data.data(), static_cast<std::streamsize>(data.size()));
-    } catch (const std::ios_base::failure& e) {
+        if (!IsDriverPipelineCacheCompatible(data)) {
+            LOG_INFO(Render_Vulkan, "Static pipeline cache is for another device; ignoring it");
+            create(0, nullptr);
+            return;
+        }
+    } catch (const std::ios_base::failure&) {
         create(0, nullptr);
         return;
     }
-    create(data.size(), data.empty() ? nullptr : data.data());
+    try {
+        create(data.size(), data.empty() ? nullptr : data.data());
+    } catch (const vk::Exception& exception) {
+        LOG_ERROR(Render_Vulkan, "Static pipeline cache rejected: {}", exception.what());
+        create(0, nullptr);
+    }
 }
 
 void Device::SaveStaticPipelineCache() const {
@@ -848,8 +858,9 @@ void Device::SaveStaticPipelineCache() const {
     }
     data.resize(size);
     static_pipeline_cache.Read(&size, data.data());
+    const auto tmp = filename.parent_path() / (filename.filename().string() + ".tmp");
     try {
-        std::ofstream file(filename, std::ios::binary | std::ios::trunc);
+        std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
         file.exceptions(std::ofstream::failbit);
         if (!file.is_open()) {
             return;
@@ -858,8 +869,20 @@ void Device::SaveStaticPipelineCache() const {
             .write(reinterpret_cast<const char*>(&STATIC_CACHE_VERSION),
                    sizeof(STATIC_CACHE_VERSION))
             .write(data.data(), static_cast<std::streamsize>(size));
-    } catch (const std::ios_base::failure& e) {
-        Common::FS::RemoveFile(filename);
+        file.close();
+        std::error_code ec;
+        std::filesystem::rename(tmp, filename, ec);
+        if (ec) {
+            std::filesystem::remove(filename, ec);
+            ec.clear();
+            std::filesystem::rename(tmp, filename, ec);
+        }
+        if (ec) {
+            std::filesystem::remove(tmp, ec);
+        }
+    } catch (const std::ios_base::failure&) {
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
     }
 }
 
@@ -965,6 +988,31 @@ bool Device::IsFormatSupported(VkFormat wanted_format, VkFormatFeatureFlags want
 
 std::string Device::GetDriverName() const {
     return vk::GetDriverName(properties.driver);
+}
+
+bool Device::IsDriverPipelineCacheCompatible(std::span<const char> blob) const {
+    struct Header {
+        u32 header_size;
+        u32 header_version;
+        u32 vendor_id;
+        u32 device_id;
+        u8 uuid[16];
+    };
+    if (blob.size() < sizeof(Header)) {
+        return false;
+    }
+    Header header{};
+    std::memcpy(&header, blob.data(), sizeof(header));
+    // VkPipelineCacheHeaderVersionOne. A newer or shorter header is not reused.
+    if (header.header_version != 1 || header.header_size < sizeof(Header) ||
+        header.header_size > blob.size()) {
+        return false;
+    }
+    const auto& props = properties.properties;
+    if (header.vendor_id != props.vendorID || header.device_id != props.deviceID) {
+        return false;
+    }
+    return std::memcmp(header.uuid, props.pipelineCacheUUID, sizeof(header.uuid)) == 0;
 }
 
 bool Device::ShouldBoostClocks() const {

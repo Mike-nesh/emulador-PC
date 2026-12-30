@@ -318,6 +318,9 @@ public:
         return properties.driver.driverID;
     }
 
+    /// True when a VkPipelineCache blob header matches this device's vendor, device and cache UUID.
+    bool IsDriverPipelineCacheCompatible(std::span<const char> blob) const;
+
     bool IsSparseBindingSupported() const {
         return features.features.sparseBinding && graphics_family_sparse_binding;
     }
