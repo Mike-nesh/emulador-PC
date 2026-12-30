@@ -1,20 +1,29 @@
 # PROGRESO-OPTIMIZACION
 
-Revisión auditada: `master` @ `b0af49172778b3a99fde10f8d164c0a2b88e4b00` (upstream Eden) más el commit de marca de este checkpoint.
-Procedencia: copia de `git.eden-emu.dev/eden-emu/eden` en `Mike-nesh/emulador-PC`.
-Entorno de esta pasada: auditoría de código. No hay Windows, MSVC, Vulkan SDK, GPU Vega 8 ni juegos. Por eso no hay FPS, frametimes ni “PASS” de imagen.
+Edición del prompt: **1.2** (etapa I = código, etapa II = Windows). El texto está en `KARVEX-PROMPT-MAESTRO.md`.
+Revisión de partida: `master` @ `b0af49172778b3a99fde10f8d164c0a2b88e4b00` (upstream Eden).
+Rama: `optimizacion-universal`.
+Entorno de la etapa I: sin Windows, sin MSVC, sin Vulkan SDK y sin Vega 8. Por eso no hay FPS ni PASS.
 
-Estados: no iniciado / en curso / verificado / bloqueado / descartado.
+Estados: no iniciado / en implementación / código implementado, pendiente de validar / validado / bloqueado / descartado.
 
-## Regla de este checkpoint
+La línea B no se inicia. El prompt 1.2 la deja fuera hasta una orden explícita.
 
-No se reescribió el motor. Eden en esta revisión ya tiene la mayoría de las palancas que el prompt pide como producto (Vulkan, FSR/SGSR, SMAA/FXAA, anisotropía, ASTC CPU/GPU/async, recompresión BC1/BC3, caché de pipelines en disco, pacing, VRAM conservative/aggressive, precisión de GPU). Activar cambios de semántica sin compilar y sin medir habría violado el propio prompt.
+## A01 · Vulkan y caché
 
-La línea B (AOT) no se ha empezado. El prompt la separa de la línea A y prohíbe mezclarla.
+Estado: **código implementado, pendiente de validar**.
+
+- Escritura del blob del driver y de la caché estática por archivo temporal y rename.
+- El blob solo se carga si vendor, device y `pipelineCacheUUID` coinciden. Si el driver lo rechaza, se borra ese binario y se crea uno vacío.
+- `vulkan.bin` recorta un registro cortado en lugar de borrar el archivo. Tope de crecimiento: 512 MiB. No se tocan partidas ni configuración.
+- Al crear el dispositivo se registra en el log si existen `VK_EXT_memory_budget`, `VK_EXT_graphics_pipeline_library` y `VK_KHR_pipeline_binary`. Las dos últimas no se activan.
+- `VK_ERROR_DEVICE_LOST` sigue siendo error crítico. Además se descartan `vulkan_pipelines.bin` y `vulkan_static_pipelines.bin`. El código Maxwell en `vulkan.bin` se conserva.
+
+Matriz: `PRUEBAS-PENDIENTES.md`.
 
 ## A00 · Auditoría
 
-Estado: **en curso** (mapa hecho; línea base de compilación **bloqueado**).
+Estado: **código implementado, pendiente de validar** (mapa hecho; la compilación Windows queda en la etapa II).
 
 - `CMakeLists.txt` presente. Frontend Qt en `src/yuzu`, línea de comandos en `src/yuzu_cmd`, Android en `src/android`.
 - CPU: `src/dynarmic`, ajustes en `src/common/settings` (`CpuBackend::Dynarmic`). No hay backend AOT integrado en esta revisión.
@@ -41,27 +50,29 @@ Estado: **en curso**. No compilado aquí. Cambios de robustez, sin ruta nueva de
 
 ## A02 · Memoria
 
-Estado: **bloqueado**. Ya existe `VramUsageMode` (Conservative / Aggressive). No hay ruta UMA; no se va a añadir. Readbacks y barreras no se tocan sin un caso reproducible.
+Estado: **código implementado, pendiente de validar**. Lo auditado ya estaba en Eden y se dejó. El prompt 1.2 no autoriza una ruta UMA. `VramUsageMode` (Conservative / Aggressive) y `VK_EXT_memory_budget` (solo el flag de VMA) siguen como estaban. No hay gestor paralelo.
 
 ## A03 · Texturas
 
-Estado: **bloqueado** como mejora nueva. Las opciones reales ya están en ajustes gráficos: método ASTC y recompresión BC1/BC3. BC1/BC3 no es sin pérdida; el valor por defecto de recompresión sigue siendo el de Eden (`Uncompressed`). No se fuerza anisotropía.
+Estado: **código implementado, pendiente de validar** (el código es el de Eden; no hay parche nuevo).
+
+`AstcDecodeMode`, `AstcRecompression` (defecto `Uncompressed`), anisotropía `Automatic` y el unswizzle GPU apagado siguen igual. No se fuerza BC1/BC3 ni 16x. Una actualización parcial de ASTC no está en esta revisión y no se añadió a ciegas: cambiaría la coherencia de texturas sin un caso que reproducir. Detalle en `docs/karvex/A03-texturas.md`.
 
 ## A04 · Maxwell a SPIR-V
 
-Estado: **bloqueado**. `SpirvOptimizeMode` ya existe (Never / OnLoad / Always). No se añadieron pasadas fast-math ni wave32. Sin `spirv-val` ejecutado aquí, no hay shader nuevo.
+Estado: **código implementado, pendiente de validar** (el código es el de Eden). `SpirvOptimizeMode` ya existe (Never / OnLoad / Always). No hay pasada nueva: el prompt solo la permite ante un problema verificable, y aquí no hay `spirv-val` ni un shader que falle. Fast-math y wave32 no se añaden.
 
 ## A05 · Pipelines
 
-Estado: **bloqueado**. La caché de pipelines de Vulkan sigue siendo la de Eden (`vk_pipeline_cache`). No se vendió precompilación total ni se copia ANGLE.
+Estado: **código implementado, pendiente de validar** (el código es el de Eden). Claves, disco y workers ya están. No se copió ANGLE. GPL no se enciende: solo se anota si el driver lo expone. Detalle en `docs/karvex/A05-A06-pipelines.md`.
 
 ## A06 · Comandos
 
-Estado: **bloqueado**. El scheduler y las macros siguen en `video_core`. No se reordenaron draws.
+Estado: **código implementado, pendiente de validar** (el código es el de Eden). El scheduler sigue en orden. Las macros ya tienen HLE, JIT x86-64 e intérprete. No se reordenaron draws.
 
 ## A07 · Imagen y ritmo
 
-Estado: **en curso**. No hay modo automático al arrancar. El menú **KARVEX → Visual profile** escribe opciones que ya existían. No cambia la velocidad del juego. Cada perfil apaga `frame_gen`.
+Estado: **código implementado, pendiente de validar**. El menú KARVEX escribe opciones que ya existían. No cambia la velocidad. Cada perfil apaga `frame_gen`. No compilado.
 
 | Perfil | Qué escribe |
 | --- | --- |
@@ -73,15 +84,15 @@ El arranque sigue con los valores guardados del usuario. Eden ya nace en 1x / No
 
 ## A08 · CPU e I/O
 
-Estado: **bloqueado**. Dynarmic se mantiene. Los interruptores `cpuopt_unsafe_*` siguen como los dejó Eden; no se desactivan comprobaciones “para ir más rápido”. No hay build PGO/LTO medida. No hay binario AVX2 separado.
+Estado: **código implementado, pendiente de validar** (el código es el de Eden). Dynarmic se mantiene. Los `cpuopt_unsafe_*` no se tocaron. No hay PGO ni binario AVX2: el prompt exige fallback y medición, y no hay toolchain Windows en esta etapa. Detalle en `docs/karvex/A08-cpu.md`.
 
 ## A09 · Input
 
-Estado: **bloqueado** en laboratorio. No se detectó el GameSir desde aquí (no hay dispositivo). No hay turbo, macros ni cambio de firmware. El texto de “Bypass Steam Input” ahora dice KARVEX; el comportamiento no cambia.
+Estado: **código implementado, pendiente de validar** (el código es el de Eden). Pump, deadzone, calibración y bypass de Steam Input ya existían. No hay turbo, macros ni cambio de firmware. El GameSir no está en esta máquina. Detalle en `docs/karvex/A09-input.md`.
 
 ## A10 · Biblioteca y marca
 
-Estado: **en curso** (tema y menú añadidos; biblioteca nueva no sustituida; no compilado).
+Estado: **código implementado, pendiente de validar**. No hay una segunda biblioteca: lista, cuadrícula, carrusel, favoritos, búsqueda y ficha ya están en el frontend de Eden y siguen conectados a los juegos locales. Un héroe paralelo habría sido una pantalla desconectada.
 
 Hecho:
 
@@ -100,7 +111,7 @@ No hecho, y no se finge:
 
 ## A11 · Pruebas
 
-Estado: **bloqueado**.
+Estado: **código implementado, pendiente de validar** como matriz. Los casos están en `PRUEBAS-PENDIENTES.md`. Ninguno se ejecutó.
 
 | Prueba | Resultado |
 | --- | --- |
@@ -114,7 +125,7 @@ No se declara “sin bugs”.
 
 ## A12 · Entrega
 
-Estado: **en curso**. Este archivo es el informe. La guía de compilación está en `docs/karvex/COMPILAR-WINDOWS.md`. No hay binario Release.
+Estado: **código implementado, pendiente de validar**. Candidata de etapa I. No es una build certificada. No hay binario Release. Guía: `docs/karvex/COMPILAR-WINDOWS.md`. Matriz: `PRUEBAS-PENDIENTES.md`.
 
 ### Archivos tocados
 
@@ -133,7 +144,8 @@ Estado: **en curso**. Este archivo es el informe. La guía de compilación está
 - `dist/qt_themes/karvex/` — stylesheet MIT recoloreado.
 - `docs/karvex/A01-cache.md`, `A03-texturas.md`, `A05-A06-pipelines.md`, `A08-cpu.md`, `A09-input.md` — lectura de código, sin parche de motor.
 - `PROGRESO-OPTIMIZACION.md`
-- `docs/karvex/COMPILAR-WINDOWS.md`
+- `PRUEBAS-PENDIENTES.md` — matriz de la etapa II. Nada ejecutado.
+- `KARVEX-PROMPT-MAESTRO.md` — edición 1.2.
 - `dist/karvex.ico` — marca geométrica. `dist/eden.ico` no se borra.
 - `src/yuzu/yuzu.qrc`, `src/yuzu/yuzu.rc`, `src/yuzu_cmd/yuzu.rc`, `src/dedicated_room/yuzu_room.rc`
 - `src/video_core/shader_environment.cpp` — un registro cortado ya no borra `vulkan.bin` entero.
@@ -148,7 +160,7 @@ Estado: **no iniciado**. Rama distinta, cuando se pida aparte y después de una 
 
 ## Ideas siguientes (hipótesis, no medidas)
 
-1. En el 5700G, volcar `VkPhysicalDeviceProperties` y extensiones reales antes de tocar cachés. Esfuerzo bajo, riesgo bajo.
+1. En el log de arranque de la Vega, anotar los tres flags ya impresos (`memory_budget`, `graphics_pipeline_library`, `pipeline_binary`) antes de activar cualquiera. Esfuerzo bajo.
 2. Medir un mismo homebrew con caché fría y caliente, pacing Target_Auto, VSync Fifo. Esfuerzo medio, sin eso no hay A07.
 3. Probar SMAA + FSR a resolución 1x contra NearestNeighbor y anotar shimmering del texto. Esfuerzo medio.
 4. Abrir la ventana con el tema `karvex` ya registrado y, si falla el `.qss`, volver a Dark Colorful. Esfuerzo bajo. La ventana no se abrió aquí.

@@ -598,6 +598,20 @@ std::optional<Shader::ReplaceConstant> FileEnvironment::GetReplaceConstBuffer(u3
 
 void SerializePipeline(std::span<const char> key, std::span<const GenericEnvironment* const> envs,
                        const std::filesystem::path& filename, u32 cache_version) try {
+    constexpr auto kMaxGuestPipelineCacheBytes = std::uintmax_t{512} * 1024 * 1024;
+    std::error_code size_ec;
+    const auto existing_size = std::filesystem::file_size(filename, size_ec);
+    if (!size_ec && existing_size >= kMaxGuestPipelineCacheBytes) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            LOG_WARNING(Common_Filesystem,
+                        "Pipeline cache {} reached {} bytes; new entries are not appended",
+                        Common::FS::PathToUTF8String(filename),
+                        static_cast<unsigned long long>(kMaxGuestPipelineCacheBytes));
+        }
+        return;
+    }
     std::ofstream file(filename, std::ios::binary | std::ios::ate | std::ios::app);
     file.exceptions(std::ifstream::failbit);
     if (!file.is_open()) {

@@ -923,6 +923,31 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
 void Device::ReportLoss() const {
     LOG_CRITICAL(Render_Vulkan, "Device loss occurred!");
 
+    // Drop driver pipeline blobs only. Guest shader cache, saves and config stay.
+    std::error_code ec;
+    const auto shader_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
+    if (!shader_dir.empty()) {
+        const auto options = std::filesystem::directory_options::skip_permission_denied;
+        for (const auto& entry :
+             std::filesystem::recursive_directory_iterator(shader_dir, options, ec)) {
+            if (ec) {
+                break;
+            }
+            if (!entry.is_regular_file(ec)) {
+                continue;
+            }
+            if (entry.path().filename() == "vulkan_pipelines.bin") {
+                LOG_WARNING(Render_Vulkan, "Discarding driver pipeline cache after device loss: {}",
+                            Common::FS::PathToUTF8String(entry.path()));
+                Common::FS::RemoveFile(entry.path());
+            }
+        }
+    }
+    const auto static_cache = StaticPipelineCacheFilename();
+    if (!static_cache.empty()) {
+        Common::FS::RemoveFile(static_cache);
+    }
+
     // Wait for the log to flush and for Nsight Aftermath to dump the results
     std::this_thread::sleep_for(std::chrono::seconds{15});
 }
@@ -1096,6 +1121,14 @@ bool Device::GetSuitability(bool requires_swapchain) {
 
     FOR_EACH_VK_FEATURE_EXT(FEATURE_EXTENSION);
     FOR_EACH_VK_EXTENSION(EXTENSION);
+
+    const bool graphics_pipeline_library =
+        supported_extensions.contains("VK_EXT_graphics_pipeline_library");
+    const bool pipeline_binary = supported_extensions.contains("VK_KHR_pipeline_binary");
+    LOG_INFO(Render_Vulkan,
+             "Device caps: memory_budget={} graphics_pipeline_library={} pipeline_binary={}. "
+             "Pipeline library and pipeline binary stay unused.",
+             extensions.memory_budget, graphics_pipeline_library, pipeline_binary);
 
     extensions.depth_stencil_resolve =
         extensions.depth_stencil_resolve &&
