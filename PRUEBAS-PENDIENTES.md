@@ -19,8 +19,8 @@ Los PASS marcados «VM» se obtuvieron en una máquina virtual Windows Server 20
 | Alternar vista clásica y biblioteca | Ambas vistas aparecen y `karvex_library` se guarda | PASS (VM) |
 | Cierre limpio | El proceso termina al cerrar la ventana | PASS (VM) |
 | Build con clang-cl | Enlaza `eden.exe` | BLOQUEADO en la VM: no hay clang-cl ni Visual Studio |
-| Build con `KARVEX_X86_64_V3=ON` | Enlaza y arranca en Zen 3 | PASS parcial (VM): enlazó `eden.exe` y `tests.exe` con `-march=x86-64-v3 -mtune=znver3`. `tests.exe` pasó 148 casos y la ventana abrió en un Xeon Platinum 8559C con AVX2. El arranque en Zen 3 sigue NO EJECUTADO. El chequeo de CPU solo corre al iniciar un juego |
-| Vulkan al arrancar | Inicializa el dispositivo | FAIL (VM): «Vulkan initialization failed during boot.» El emulador pasó a OpenGL. No hay ICD de GPU |
+| Build con `KARVEX_X86_64_V3=ON` | Enlaza y arranca en Zen 3 | PASS parcial (VM): enlazó `eden.exe` y `tests.exe` con `-march=x86-64-v3 -mtune=znver3`. `tests.exe` pasó 148 casos y la ventana abrió en un Xeon Platinum 8559C con AVX2. El arranque en Zen 3 sigue NO EJECUTADO. El chequeo de CPU corre al arrancar el emulador, después de los inicializadores estáticos |
+| Vulkan al arrancar | Inicializa el dispositivo | BLOQUEADO en la VM: no hay driver Vulkan. Aparece «Vulkan initialization failed during boot.» y el emulador pasa a OpenGL |
 | Cualquier prueba con GPU o juego | Ver tablas siguientes | BLOQUEADO en la VM, pendiente en el equipo de referencia |
 
 ## Procedimiento en el equipo de referencia
@@ -140,7 +140,7 @@ Detalle: `docs/karvex/A08-cpu.md`.
 | `karvex_cpu_tuning` on/off | Misma salida de un homebrew que hace `IC IVAU` | NO EJECUTADO |
 | CPU sin AVX2 con build v3 | Aborto con el mensaje KARVEX, sin instrucción ilegal previa | NO EJECUTADO |
 | CPU Zen 3 con build v3 | Arranque normal | NO EJECUTADO. En la VM la ventana v3 abrió en un Xeon con AVX2; eso no sustituye el arranque en Zen 3 |
-| Build con opción OFF | Arranca en CPU x86-64 sin v3 | PASS (VM) |
+| Build con opción OFF | Arranca en CPU x86-64 sin v3 | NO EJECUTADO. La CPU de la VM tiene AVX2 |
 
 ## A09 · Input
 
@@ -172,7 +172,7 @@ Detalle: `docs/karvex/A10-biblioteca.md`.
 | Jugar y ficha | Arranca el archivo seleccionado. Configurar abre las propiedades por juego. | NO EJECUTADO |
 | Menú contextual | Cada acción existente del listado clásico sigue haciendo lo mismo. | NO EJECUTADO |
 | Mando | A/Enter juega, B/Esc vuelve, X enfoca búsqueda, Y cambia favorito. Las leyendas siguen el layout detectado. | NO EJECUTADO |
-| Sin mando | Teclado y ratón navegan. El indicador dice «Sin mando». | PASS (VM) |
+| Sin mando | Teclado y ratón navegan. El indicador dice «Sin mando». | PASS (VM): con la biblioteca vacía, Esc y «Volver a la biblioteca» salen de Ajustes y Ctrl+F enfoca la búsqueda |
 | Partida | Durante el juego no corren los temporizadores de la biblioteca. Al salir vuelve la misma selección. | NO EJECUTADO |
 | Perfiles | Original, Mejorado y Ligero escriben los enum correctos. El combo de gráficos usa `itemData`, no el índice visible. | PASS parcial (VM): Original, Mejorado y Ligero cambiaron resolución, AA y filtro en la página. Tras volver a Mejorado, `qt-config.ini` quedó en `resolution_setup=3`, `anti_aliasing=2`, `scaling_filter=6`, `frame_gen=false` |
 | Nitidez | El slider a la derecha aumenta la nitidez. Guardar sin tocarlo deja 25. | PASS (VM): 25 se mostró como 88 %. Al llevar el slider a la derecha el texto pasó a 100 % y el valor guardado quedó en 0 |

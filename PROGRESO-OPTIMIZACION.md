@@ -118,7 +118,7 @@ Entorno: VM Windows Server 2022 sin GPU, MSYS2 UCRT64, GCC 16.2.0, CMake 4.5.2, 
 | 20 arranques y cierres | PASS |
 | Filtro Bicúbico y resolución 5x al guardar | PASS |
 | Escala Qt 1.5 y 2 en la VM 1024×768 | PASS parcial: ver `PRUEBAS-PENDIENTES.md` |
-| Vulkan en la VM | FAIL: la inicialización falló y el frontend pasó a OpenGL |
+| Vulkan en la VM | BLOQUEADO: no hay driver Vulkan y el frontend pasó a OpenGL |
 | Juegos, mando, Validation Layers, frametimes, Vega 8 | NO EJECUTADO |
 
 Esto es evidencia parcial. No se declara ausencia de bugs.

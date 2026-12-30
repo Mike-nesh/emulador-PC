@@ -107,6 +107,7 @@ SettingsGraphicsPage::SettingsGraphicsPage(QWidget* parent) : QWidget(parent) {
     sharpen_ = MakeSlider(this, 0, 200);
     sharpen_->setInvertedAppearance(true);
     sharpen_label_ = new QLabel(this);
+    sharpen_label_->setWordWrap(true);
     anisotropy_ = new QComboBox(this);
     FillEnum(anisotropy_, {{0, "Automática"}, {1, "Predeterminada"}, {2, "2x"}, {3, "4x"}, {4, "8x"},
                            {5, "16x"}});
