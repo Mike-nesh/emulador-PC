@@ -175,13 +175,13 @@ Detalle: `docs/karvex/A10-biblioteca.md`.
 | Sin mando | Teclado y ratón navegan. El indicador dice «Sin mando». | PASS (VM) |
 | Partida | Durante el juego no corren los temporizadores de la biblioteca. Al salir vuelve la misma selección. | NO EJECUTADO |
 | Perfiles | Original, Mejorado y Ligero escriben los enum correctos. El combo de gráficos usa `itemData`, no el índice visible. | PASS parcial (VM): Original, Mejorado y Ligero cambiaron resolución, AA y filtro en la página. Tras volver a Mejorado, `qt-config.ini` quedó en `resolution_setup=3`, `anti_aliasing=2`, `scaling_filter=6`, `frame_gen=false` |
-| Nitidez | El slider a la derecha aumenta la nitidez. Guardar sin tocarlo deja 25. | PASS parcial (VM): el valor guardado 25 se mostró como 88 % y Guardar lo dejó en 25. No se movió el slider |
-| Salida 1080 | El texto dice que la imagen se reconstruye. La resolución interna no cambia solo por esa opción. | PASS parcial (VM): el texto de la página dice que la salida se reconstruye. No se midió un frame de juego |
+| Nitidez | El slider a la derecha aumenta la nitidez. Guardar sin tocarlo deja 25. | PASS (VM): 25 se mostró como 88 %. Al llevar el slider a la derecha el texto pasó a 100 % y el valor guardado quedó en 0 |
+| Salida 1080 | El texto dice que la imagen se reconstruye. La resolución interna no cambia solo por esa opción. | PASS parcial (VM): el texto dice que la salida se reconstruye. Al guardar 1080, la resolución interna de la página no cambió. No se midió un frame de juego |
 | Controles | La lista de dispositivos muestra nombre, conexión y layout. La prueba en vivo se detiene al salir de la página. | PASS parcial (VM): la lista dijo «Ningún mando detectado. Teclado y ratón siguen activos.» No había mando que probar |
-| Tema KARVEX | Casillas, flechas y estrella de favoritos se ven. No faltan PNG del qrc. | NO EJECUTADO |
+| Tema KARVEX | Casillas, flechas y estrella de favoritos se ven. No faltan PNG del qrc. | PASS parcial (VM): las casillas de Controles y Experimental y la flecha de Curva de stick se ven. La estrella de favoritos sigue NO EJECUTADO porque no hay juegos |
 | Acerca de | Logo KARVEX y «KARVEX, basado en Eden». Licencia y enlaces de Eden siguen. | PASS (VM) |
 | Guardado | Cerrar y abrir conserva `karvex_library`, favoritos y las opciones tocadas. | PASS parcial (VM): tras 20 reinicios siguieron `karvex_library=true`, la carpeta añadida y `fsr_sharpening_slider=25`. Favoritos sigue NO EJECUTADO |
-| Filtro previo | Si Eden tenía Bicúbico o 5x, la página Gráficos los muestra y Guardar no los cambia a 1x. | NO EJECUTADO |
+| Filtro previo | Si Eden tenía Bicúbico o 5x, la página Gráficos los muestra y Guardar no los cambia a 1x. | PASS (VM): con `resolution_setup=9` y `scaling_filter=2`, la página mostró 5x y Bicúbico y Guardar los dejó iguales |
 | Versión | Un tooltip en español con «Versión: x.y» muestra esa versión en el héroe. | NO EJECUTADO |
 
 ## Generales
@@ -193,10 +193,10 @@ Detalle: `docs/karvex/A10-biblioteca.md`.
 | Texto y HUD | Comparar Original y Mejorado en un menú con letras y anotar halos | NO EJECUTADO |
 | Validation Layers | Sin errores nuevos frente al modo de referencia | NO EJECUTADO |
 | Arranques y cierres repetidos | 20 ciclos sin crash ni deadlock | PASS (VM): 20 ciclos, cada uno terminó con código 0 |
-| Ventana estrecha | La biblioteca conserva las etiquetas de navegación y de los botones | PASS (VM): antes del arreglo, a unos 420×340 desaparecían las pestañas y los textos de Jugar y Opciones. Después, la ventana no baja de 916×644 y esas etiquetas siguen visibles |
+| Ventana estrecha | La biblioteca conserva las etiquetas de navegación y de los botones | PASS (VM): a unos 525×430 las pestañas, Buscar, Sin mando, Jugar y Opciones siguen legibles. Añadir carpeta aparece al desplazar. La barra de estado de Eden se recorta a ese tamaño |
 | Sesión larga | Una hora sin crecimiento continuo de memoria | NO EJECUTADO |
 | Caché de laboratorio llena o corrupta | El juego arranca y la caché se recupera | NO EJECUTADO |
-| DPI 100 %, 150 % y 200 % | La biblioteca no recorta controles | NO EJECUTADO |
+| DPI 100 %, 150 % y 200 % | La biblioteca no recorta controles | PASS parcial (VM): el DPI de Windows siguió en 96. Con `QT_SCALE_FACTOR` 1 y 1.5, pestañas, búsqueda, Jugar y Añadir carpeta se leen; a 1.5 el botón puede quedar bajo el borde hasta desplazar. A factor 2 las pestañas se leen y Añadir carpeta aparece al desplazar; el pie y la barra de estado quedan recortados. La pantalla de la VM es 1024×768 |
 | Títulos largos y juegos sin portada | El texto se recorta bien y aparece el placeholder | NO EJECUTADO |
 | Saves | Las partidas siguen en su carpeta y cargan igual | NO EJECUTADO |
 | Captura externa, solo si ya se usa | Comparar con y sin ella. KARVEX no la integra | NO EJECUTADO |

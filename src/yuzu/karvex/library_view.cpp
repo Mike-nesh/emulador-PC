@@ -9,7 +9,9 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QListView>
+#include <QFrame>
 #include <QResizeEvent>
+#include <QScrollArea>
 #include <QShowEvent>
 #include <QStackedWidget>
 #include <QTimer>
@@ -71,7 +73,7 @@ KarvexLibrary::KarvexLibrary(GameListModel* model, PlayTime::PlayTimeManager& pl
     setObjectName(QStringLiteral("KarvexLibrary"));
     setStyleSheet(LibraryStyleSheet());
     setFocusPolicy(Qt::StrongFocus);
-    setMinimumSize(900, 560);
+    setMinimumSize(480, 320);
     state_ = new LibraryState(this);
     list_model_ = new LibraryListModel(state_, &cache_, this);
     delegate_ = new LibraryDelegate(state_, this);
@@ -128,7 +130,12 @@ void KarvexLibrary::BuildUi() {
     page->addWidget(grid_, 1);
     page->addWidget(empty_, 1);
     page->addWidget(footer_);
-    stack_->addWidget(library_page_);
+    auto* library_scroll = new QScrollArea(this);
+    library_scroll->setWidgetResizable(true);
+    library_scroll->setFrameShape(QFrame::NoFrame);
+    library_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    library_scroll->setWidget(library_page_);
+    stack_->addWidget(library_scroll);
     stack_->addWidget(details_);
     stack_->addWidget(settings_);
     root->addWidget(stack_);

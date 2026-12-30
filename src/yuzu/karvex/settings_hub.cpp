@@ -19,6 +19,7 @@ namespace {
 QScrollArea* Wrap(QWidget* page) {
     auto* scroll = new QScrollArea();
     scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidget(page);
     return scroll;
 }

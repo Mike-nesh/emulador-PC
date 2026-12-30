@@ -64,6 +64,8 @@ SettingsGraphicsPage::SettingsGraphicsPage(QWidget* parent) : QWidget(parent) {
     root->addWidget(note);
 
     auto* form = new QFormLayout();
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     profile_ = new QComboBox(this);
     profile_->addItem(QStringLiteral("Personalizado"), static_cast<int>(VisualProfile::Custom));
     profile_->addItem(QStringLiteral("Original"), static_cast<int>(VisualProfile::Original));

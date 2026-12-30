@@ -21,8 +21,13 @@ namespace Karvex {
 
 LibraryTopBar::LibraryTopBar(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("KarvexTopBar"));
-    auto* layout = new QHBoxLayout(this);
+    auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(16, 10, 16, 10);
+    layout->setSpacing(8);
+    auto* brand_row = new QHBoxLayout();
+    brand_row->setContentsMargins(0, 0, 0, 0);
+    auto* tab_row = new QHBoxLayout();
+    tab_row->setContentsMargins(0, 0, 0, 0);
 
     auto* logo = new QLabel(this);
     logo->setPixmap(LogoPixmap(36));
@@ -49,21 +54,24 @@ LibraryTopBar::LibraryTopBar(QWidget* parent) : QWidget(parent) {
     search_ = new QLineEdit(this);
     search_->setPlaceholderText(QStringLiteral("Buscar"));
     search_->setClearButtonEnabled(true);
-    search_->setMinimumWidth(160);
+    search_->setMinimumWidth(120);
+    search_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     controller_ = new QLabel(QStringLiteral("Sin mando"), this);
     controller_->setObjectName(QStringLiteral("KarvexMuted"));
 
-    layout->addWidget(logo);
-    layout->addWidget(brand);
-    layout->addSpacing(16);
-    layout->addWidget(library_btn_);
-    layout->addWidget(favorites_btn_);
-    layout->addWidget(recents_btn_);
-    layout->addWidget(settings_btn);
-    layout->addStretch();
-    layout->addWidget(search_, 1);
-    layout->addWidget(controller_);
+    brand_row->addWidget(logo);
+    brand_row->addWidget(brand);
+    brand_row->addStretch();
+    brand_row->addWidget(controller_);
+    tab_row->addWidget(library_btn_);
+    tab_row->addWidget(favorites_btn_);
+    tab_row->addWidget(recents_btn_);
+    tab_row->addWidget(settings_btn);
+    tab_row->addStretch();
+    layout->addLayout(brand_row);
+    layout->addLayout(tab_row);
+    layout->addWidget(search_);
 
     connect(library_btn_, &QPushButton::clicked, this, [this] { emit SectionChosen(0); });
     connect(favorites_btn_, &QPushButton::clicked, this, [this] { emit SectionChosen(1); });
@@ -107,6 +115,7 @@ LibraryHero::LibraryHero(QWidget* parent) : QWidget(parent) {
     title_font.setPixelSize(26);
     title_font.setBold(true);
     title_->setFont(title_font);
+    title_->setWordWrap(true);
     meta_ = new QLabel(this);
     meta_->setObjectName(QStringLiteral("KarvexMuted"));
     meta_->setWordWrap(true);
@@ -172,6 +181,7 @@ void LibraryFooter::SetLegends(const QString& confirm, const QString& back, cons
 }
 
 LibraryEmpty::LibraryEmpty(QWidget* parent) : QWidget(parent) {
+    setMinimumHeight(180);
     auto* layout = new QVBoxLayout(this);
     layout->setAlignment(Qt::AlignCenter);
     title_ = new QLabel(QStringLiteral("No hay juegos en la biblioteca"), this);
