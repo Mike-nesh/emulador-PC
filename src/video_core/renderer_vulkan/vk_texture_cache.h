@@ -65,6 +65,8 @@ public:
 
     u64 GetDeviceMemoryUsage() const;
 
+    void GetMemoryBudgetAndUsage(u64& budget, u64& usage) const;
+
     bool CanReportMemoryUsage() const;
 
     bool CanDownloadMsaa(const VideoCommon::ImageInfo& info) const;

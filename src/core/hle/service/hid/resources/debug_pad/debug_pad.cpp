@@ -49,7 +49,7 @@ void DebugPad::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     if (Settings::values.debug_pad_enabled) {
         next_state.attribute.connected.Assign(1);
 
-        const auto& button_state = controller->GetDebugPadButtons();
+        const auto button_state = controller->SampleDebugPadButtons();
         const auto& stick_state = controller->GetSticks();
 
         next_state.pad_state = button_state;

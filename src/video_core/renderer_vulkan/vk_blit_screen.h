@@ -83,6 +83,7 @@ private:
     VkFormat swapchain_view_format{};
 
     Settings::ScalingFilter scaling_filter{};
+    VkExtent2D layer_output_size{};
     std::unique_ptr<WindowAdaptPass> window_adapt{};
     bool overlay_panels = false;
     std::list<Layer> layers{};

@@ -1,47 +1,89 @@
-# A08 · Ruta de CPU
+# A08 · CPU, I/O y ejecución
 
-Auditoría de solo lectura. No se cambió código, no se apagó ninguna comprobación y no se abrió la línea B (AOT).
+Implementación real de `karvex_io_readahead`, `karvex_cpu_tuning` y de la opción CMake `KARVEX_X86_64_V3`. El backend de CPU invitada sigue siendo Dynarmic en Windows x64. No se inició la línea B (AOT). No hay mediciones de esta etapa.
 
-## Backend
+## Qué tenía Eden
 
-`ENUM(CpuBackend, Dynarmic, Nce)` en `src/common/settings/settings_enums.ixx`. No hay intérprete ni AOT en el enum.
+- Lectura de archivos del anfitrión en `RealVfsFile::Read` (`src/core/file_sys/vfs/vfs_real.cpp`): `Seek` + `ReadSpan` en cada llamada. `CachedVfsDirectory` solo cachea el listado de nombres, no el contenido.
+- Dynarmic A64/A32 guarda una página de código en `cached_code_page`. Toda `InvalidateCacheRange` ponía `last_code_addr = -1`, aunque el rango invalidado cayera en otra página. `IC IVAU` invalida líneas de 64 bytes y llama a ese camino.
+- Ya existían `ENABLE_LTO` (OFF, `externals/cmake-modules/UseLTO.cmake`), `YUZU_BUILD_PRESET` (`generic`, `v3`, `zen2`, `zen4`, `native`) y `RemovePGO`, que solo quita `-fprofile-use` de targets no críticos. No hay opción CMake `ENABLE_PGO`.
+- En Windows x64 el preset por defecto añade `-msse4.1` y `-mcx16`.
 
-`cpu_backend` (`src/common/settings/settings.ixx`) usa el constructor con rango: valor por defecto, mínimo, máximo.
+## Cambios
 
-- Con `HAS_NCE`: defecto `Nce`, mínimo `Dynarmic`, máximo `Nce`.
-- Sin `HAS_NCE`: defecto, mínimo y máximo son `Dynarmic`.
+### `karvex_io_readahead` (defecto `false`)
 
-`HAS_NCE` solo se define si `ARCHITECTURE_arm64` y (Android o Linux): `CMakeLists.txt`. En Windows x64 (5700G) no existe. El proceso elige interfaz en `KProcess::InitializeInterfaces` (`src/core/hle/kernel/k_process.cpp`): `ArmNce` solo si `HAS_NCE`, el proceso es aplicación y `Settings::IsNceEnabled()`; si no, `ArmDynarmic64` o `ArmDynarmic32`.
+| Campo | Detalle |
+| --- | --- |
+| Problema | Lecturas secuenciales de ROM/NCA pagan un `Seek`+lectura por llamada. |
+| Evidencia | `RealVfsFile::Read` no reutiliza bytes ya leídos. |
+| Implementación | Caché de ventana de 128 KiB por archivo de solo lectura (`OpenMode::Read`). Solo prefetch tras 2 lecturas secuenciales observadas. Offset y EOF se recortan al tamaño real. Mutex por archivo. Nunca escribe ni altera el archivo. Con el flag apagado corre el `Read` original. |
+| Coste | Hasta 128 KiB extra por archivo abierto en solo lectura; un `Read` de disco adicional al prefetch. |
+| Impacto medido | no medido |
+| Riesgo | Un patrón casi secuencial puede prefetch de más; el tope de 128 KiB acota memoria. Lecturas aleatorias no prefetch. |
+| Reversión | Dejar `karvex_io_readahead` en false o activar `karvex_reference_mode`. |
 
-NCE (`src/core/arm/nce/arm_nce.cpp`) ejecuta código invitado en un host ARM. `SetNceEnabled` (`src/common/settings/settings.cpp`) exige fastmem y espacio de 39 bits; si falta, cae a Dynarmic. No aplica a este host x86-64.
+La lectura anticipada es síncrona en el hilo que lee: no hay hilo de fondo ni servicio permanente.
 
-## Dynarmic
+### `karvex_cpu_tuning` (defecto `false`)
 
-Árbol vendido `src/dynarmic` (proyecto 7.0.0). Cada uno de los 4 núcleos (`NUM_CPU_CORES` en `src/core/hardware_properties.h`) tiene su propio `m_jit`. Caché de código: 512 MiB en x86-64, 128 MiB en ARM64 y algunos BSD (`arm_dynarmic_64.cpp` / `arm_dynarmic_32.cpp`). No hay caché de bloques compartida entre núcleos. Al compilar en multihilo, `CompileBegin` pide stall a los otros núcleos; no reutiliza su traducción.
+| Campo | Detalle |
+| --- | --- |
+| Problema | Invalidar una línea de 64 bytes en otra página tiraba la página de código cacheada y forzaba un `ReadBlock` de 4 KiB en el siguiente fetch. |
+| Evidencia | `ArmDynarmic64::InvalidateCacheRange` y `InstructionCacheOperationRaised` siempre asignaban `last_code_addr = -1`. Igual en A32. |
+| Implementación | Con el flag, la página cacheada solo se descarta si el rango invalidado se solapa con ella. Dynarmic sigue invalidando el JIT igual. No se tocan `cpuopt_unsafe_*`, fastmem ni precisión. El valor se lee al construir el Dynarmic del núcleo. |
+| Coste | Comparación de rangos en cada invalidación. |
+| Impacto medido | no medido |
+| Riesgo | Bajo: si hay duda de solape por desbordamiento, se trata el rango como solapado y se descarta la página. |
+| Reversión | Flag en false o modo referencia. Hay que recrear el proceso invitado para releer el flag cacheado. |
 
-Invalidación: `InvalidateCacheRange` por JIT, más una página de código en el callback (`cached_code_page`), no un almacén común. El monitor exclusivo es uno por proceso y se pasa como `global_monitor`.
+No se compartió la caché JIT entre núcleos: cada núcleo sigue con su `m_jit`. Eso exigiría un diseño nuevo y no era un cambio seguro de esta pasada.
 
-`cpu_accuracy` por defecto es `Auto`. En A64 Auto se fuerza `unsafe_optimizations`, `Unsafe_UnfuseFMA`, `fastmem_address_space_bits = 64` y `Unsafe_IgnoreGlobalMonitor`, sin leer los flags de abajo. En A32 Auto se fuerza unfuse FMA, ignorar FPCR estándar, NaN inexacto e ignorar el monitor global. `Paranoid` apaga optimizaciones. `Accurate` deja el config base. Esto no se modificó.
+### Build `KARVEX_X86_64_V3` (CMake, defecto OFF)
 
-## `cpuopt_unsafe_*`
+| Campo | Detalle |
+| --- | --- |
+| Problema | El host de referencia es Zen 3 / AVX2; el binario base no usa ese ISA. |
+| Evidencia | `CMakeLists.txt` ya tenía `YUZU_BUILD_PRESET=v3`, sin chequeo de CPU al arrancar. |
+| Implementación | `CMakeModules/KarvexTuning.cmake`: GCC/Clang `-march=x86-64-v3 -mtune=znver3`; MSVC `/arch:AVX2`. `CheckHostCpu` aborta con mensaje claro si faltan AVX2, BMI1, BMI2, FMA, LZCNT o MOVBE. El TU del chequeo se compila sin v3. El fallback compatible es dejar la opción en OFF. No se generó una build con la opción en ON. |
+| Coste | El binario v3 no arranca en CPU anteriores a x86-64-v3. |
+| Impacto medido | no medido |
+| Riesgo | Un binario v3 en CPU vieja aborta a propósito. El chequeo usa CPUID, no instrucciones AVX. |
+| Reversión | Configurar con `-DKARVEX_X86_64_V3=OFF`. |
 
-Declarados en `src/common/settings/settings.ixx`, categoría `CpuUnsafe`. Solo los consulta el caso `CpuAccuracy::Unsafe`. Textos en `src/qt_common/config/shared_translation.cpp`.
+### LTO y PGO (solo lo que existe)
 
-| Ajuste | Defecto | A64 Unsafe | A32 Unsafe |
-| --- | --- | --- | --- |
-| `cpuopt_unsafe_host_mmu` | `true` en Apple, Linux, Android y Win32; `false` en el resto | si está off, quita fastmem | igual |
-| `cpuopt_unsafe_unfuse_fma` | `true` | `Unsafe_UnfuseFMA` | igual |
-| `cpuopt_unsafe_reduce_fp_error` | `true` | `Unsafe_ReducedErrorFP` | igual |
-| `cpuopt_unsafe_ignore_standard_fpcr` | `true` | no se lee (la UI dice “32 bits only”) | `Unsafe_IgnoreStandardFPCRValue` |
-| `cpuopt_unsafe_inaccurate_nan` | `true` | `Unsafe_InaccurateNaN` | igual |
-| `cpuopt_unsafe_fastmem_check` | `true` | `fastmem_address_space_bits = 64` | no se lee |
-| `cpuopt_unsafe_ignore_global_monitor` | `true` | `Unsafe_IgnoreGlobalMonitor` | igual |
+- `ENABLE_LTO` (OFF): IPO de CMake. `docs/Options.md` desaconseja LTO en Windows.
+- No existe `ENABLE_PGO`. PGO sería un proceso de laboratorio pasando `-fprofile-generate` y luego `-fprofile-use` al compilador; la versión final no debe recoger perfiles. `RemovePGO` solo elimina `-fprofile-use` de targets marcados.
+- `YUZU_BUILD_PRESET` sigue disponible (`v3`, `zen2`, `zen4`, `native`). `KARVEX_X86_64_V3` es el interruptor KARVEX, apagado por defecto.
 
-No se bajó ninguno. Apagarlos no tocaría el perfil `Auto`, que es el de partida, y varios ya equivalen a quitar chequeos de dirección, NaN o del monitor global. El aviso de `cpuopt_unsafe_fastmem_check` habla de ejecución arbitraria si se elimina el chequeo.
+## Flags
 
-## Qué no se hizo
+| Flag | Defecto | Efecto si false/0 |
+| --- | --- | --- |
+| `karvex_io_readahead` | false | `RealVfsFile::Read` original |
+| `karvex_cpu_tuning` | false | invalidación original, siempre tira la página cacheada |
+| `karvex_reference_mode` | false | `KarvexValue` fuerza false |
+| `KARVEX_X86_64_V3` | OFF | build x86-64 de siempre |
 
-- No hay build Windows ni medición PGO/LTO. `ENABLE_LTO` nace en OFF (`externals/cmake-modules/UseLTO.cmake`). `RemovePGO` solo quita `-fprofile-use` de targets no críticos.
-- Línea B (AOT / LLVM IR / PR experimental) no se inicia. Dynarmic sigue siendo la ruta de este host.
+## No hecho a propósito
 
-estado: bloqueado (no Windows build, no PGO)
+- Caché JIT compartida entre núcleos, AOT, intérprete nuevo.
+- Hilo asíncrono de prefetch y copia masiva a SSD: el prompt pide no duplicar contenedores; la ventana de 128 KiB cubre lecturas repetidas sin clonar el juego.
+- Cambiar prioridades, energía o servicios del sistema.
+- Frames in flight: se trata en `A07-imagen.md`.
+
+## Pruebas pendientes (etapa II)
+
+| Caso | Criterio |
+| --- | --- |
+| Flag I/O apagado | Misma secuencia de lecturas y mismo contenido que Eden |
+| Lectura secuencial de un NCA grande | Bytes idénticos; EOF y offset final correctos |
+| Lectura aleatoria | Sin prefetch; contenido idéntico |
+| Archivo de solo lectura | Tamaño y mtime del archivo anfitrión intactos |
+| `karvex_cpu_tuning` on/off | Misma salida de un homebrew que hace `IC IVAU` |
+| CPU sin AVX2 con build v3 | Aborto con el mensaje KARVEX, sin instrucción ilegal previa |
+| CPU Zen 3 con build v3 | Arranque normal |
+| Build con opción OFF | Arranca en CPU x86-64 sin v3 |
+
+estado: código implementado, pendiente de validar

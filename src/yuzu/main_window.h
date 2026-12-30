@@ -59,6 +59,9 @@ import frontend.content;
 class QtConfig;
 class EmuThread;
 class GameList;
+namespace Karvex {
+class KarvexLibrary;
+}
 class GImageInfo;
 class CheatOverlay;
 class GRenderWindow;
@@ -447,6 +450,8 @@ private slots:
     void ResetWindowSize1080();
 
     void SetGameListMode(Settings::GameListMode mode);
+    void RefreshLibrarySurface();
+    void SetKarvexLibraryEnabled(bool enabled);
     void SetGridView();
     void SetTreeView();
     void SetCarouselView();
@@ -533,6 +538,7 @@ private:
 
     GRenderWindow* render_window = nullptr;
     GameList* game_list = nullptr;
+    Karvex::KarvexLibrary* karvex_library = nullptr;
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
     OverlayDialog* shutdown_dialog{};

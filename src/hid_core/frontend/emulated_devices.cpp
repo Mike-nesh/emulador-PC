@@ -5,11 +5,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <format>
 
 #include "common/assert.h"
 #include "hid_core/frontend/emulated_devices.h"
 #include "hid_core/frontend/input_converter.h"
+
+import common.settings;
 
 namespace Core::HID {
 
@@ -218,6 +222,14 @@ void EmulatedDevices::SetKeyboardButton(const Common::Input::CallbackStatus& cal
     // Index should be converted from NativeKeyboard to KeyboardKeyIndex
     UpdateKey(index, current_status.value);
 
+    if (Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        for (std::size_t word = 0; word < 4; ++word) {
+            std::uint64_t packed = 0;
+            std::memcpy(&packed, device_status.keyboard_state.key.data() + word * 8, sizeof(packed));
+            karvex_keyboard_queue.ObserveWord(word, packed);
+        }
+    }
+
     lock.unlock();
     TriggerOnChange(DeviceTriggerType::Keyboard);
 }
@@ -365,6 +377,10 @@ void EmulatedDevices::SetMouseButton(const Common::Input::CallbackStatus& callba
         break;
     }
 
+    if (Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        karvex_mouse_queue.Observe(static_cast<std::uint64_t>(device_status.mouse_button_state.raw));
+    }
+
     lock.unlock();
     TriggerOnChange(DeviceTriggerType::Mouse);
 }
@@ -439,6 +455,22 @@ KeyboardKey EmulatedDevices::GetKeyboard() const {
     return device_status.keyboard_state;
 }
 
+KeyboardKey EmulatedDevices::SampleKeyboard() const {
+    std::scoped_lock lock{mutex};
+    if (!Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        return device_status.keyboard_state;
+    }
+    KeyboardKey sampled{};
+    for (std::size_t word = 0; word < 4; ++word) {
+        std::uint64_t packed = 0;
+        std::memcpy(&packed, device_status.keyboard_state.key.data() + word * 8, sizeof(packed));
+        karvex_keyboard_queue.ObserveWord(word, packed);
+        packed = karvex_keyboard_queue.SampleWord(word);
+        std::memcpy(sampled.key.data() + word * 8, &packed, sizeof(packed));
+    }
+    return sampled;
+}
+
 KeyboardModifier EmulatedDevices::GetKeyboardModifier() const {
     std::scoped_lock lock{mutex};
     return device_status.keyboard_moddifier_state;
@@ -447,6 +479,17 @@ KeyboardModifier EmulatedDevices::GetKeyboardModifier() const {
 MouseButton EmulatedDevices::GetMouseButtons() const {
     std::scoped_lock lock{mutex};
     return device_status.mouse_button_state;
+}
+
+MouseButton EmulatedDevices::SampleMouseButtons() const {
+    std::scoped_lock lock{mutex};
+    if (!Settings::KarvexValue(Settings::values.karvex_keep_short_presses)) {
+        return device_status.mouse_button_state;
+    }
+    karvex_mouse_queue.Observe(static_cast<std::uint64_t>(device_status.mouse_button_state.raw));
+    MouseButton sampled{};
+    sampled.raw = static_cast<u32>(karvex_mouse_queue.Sample());
+    return sampled;
 }
 
 MousePosition EmulatedDevices::GetMousePosition() const {

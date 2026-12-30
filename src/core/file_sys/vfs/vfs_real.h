@@ -7,6 +7,7 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -16,6 +17,10 @@
 import common.container;
 import common.fs;
 import common;
+
+namespace Core::Karvex {
+class IoReadahead;
+}
 
 namespace FileSys {
 
@@ -107,6 +112,7 @@ private:
     std::vector<std::string> path_components;
     std::optional<u64> size;
     OpenMode perms;
+    mutable std::unique_ptr<Core::Karvex::IoReadahead> readahead;
 };
 
 // An implementation of VfsDirectory that represents a directory on the user's computer.

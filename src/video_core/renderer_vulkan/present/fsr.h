@@ -23,6 +23,11 @@ public:
                      VkImageView source_image_view, VkExtent2D input_image_extent,
                      const Common::Rectangle<f32>& crop_rect);
 
+    [[nodiscard]] VkImage Image(size_t image_index) const;
+    [[nodiscard]] VkExtent2D Extent() const {
+        return m_extent;
+    }
+
 private:
     void CreateImages(const Device& device);
     void CreateRenderPasses(const Device& device);

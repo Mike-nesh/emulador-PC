@@ -27,6 +27,7 @@
 #include "video_core/texture_cache/format_lookup_table.h"
 #include "video_core/texture_cache/formatter.h"
 #include "video_core/texture_cache/samples_helper.h"
+#include "video_core/karvex/texture_policy.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/textures/astc.h"
 #include "video_core/textures/bcn.h"
@@ -605,13 +606,33 @@ u32 CalculateUnswizzledSizeBytes(const ImageInfo& info) noexcept {
     return NumBlocksPerLayer(info, tile_size) * info.resources.layers * BytesPerBlock(info.format);
 }
 
+bool KarvexKeepExactAstc(const ImageInfo& info) noexcept {
+    if (!Settings::KarvexValue(Settings::values.karvex_safe_recompression) ||
+        !IsPixelFormatASTC(info.format) ||
+        Settings::values.astc_recompression.GetValue() ==
+            Settings::AstcRecompression::Uncompressed) {
+        return false;
+    }
+    const Karvex::AstcHostDesc astc_desc{
+        .is_astc = IsPixelFormatASTC(info.format),
+        .is_srgb = VideoCore::Surface::IsPixelFormatSRGB(info.format),
+        .is_2d = info.type == ImageType::e2D,
+        .width = info.size.width,
+        .height = info.size.height,
+        .depth = info.size.depth,
+    };
+    return Karvex::KeepExactAstc(astc_desc);
+}
+
 u32 CalculateConvertedSizeBytes(const ImageInfo& info) noexcept {
     if (info.type == ImageType::Buffer) {
         return info.size.width * BytesPerBlock(info.format);
     }
     static constexpr Extent2D TILE_SIZE{1, 1};
+    const bool keep_exact = KarvexKeepExactAstc(info);
     if (IsPixelFormatASTC(info.format) && Settings::values.astc_recompression.GetValue() !=
-                                              Settings::AstcRecompression::Uncompressed) {
+                                              Settings::AstcRecompression::Uncompressed &&
+        !keep_exact) {
         const u32 bpp_div =
             Settings::values.astc_recompression.GetValue() == Settings::AstcRecompression::Bc1 ? 2
                                                                                                : 1;
@@ -944,8 +965,10 @@ void ConvertImage(std::span<const u8> input, const ImageInfo& info, std::span<u8
 
         const auto recompression_setting = Settings::values.astc_recompression.GetValue();
         const bool astc = IsPixelFormatASTC(info.format);
+        const bool keep_exact = KarvexKeepExactAstc(info);
 
-        if (astc && recompression_setting == Settings::AstcRecompression::Uncompressed) {
+        if (astc && (recompression_setting == Settings::AstcRecompression::Uncompressed ||
+                     keep_exact)) {
             Tegra::Texture::ASTC::Decompress(
                 input_offset, copy.image_extent.width, copy.image_extent.height,
                 copy.image_subresource.num_layers * copy.image_extent.depth, tile_size.width,

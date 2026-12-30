@@ -230,6 +230,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
       accelerate_dma(buffer_cache, texture_cache, scheduler),
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler) {
     scheduler.SetQueryCache(query_cache);
+    skip_redundant_state_ = Settings::KarvexValue(Settings::values.karvex_skip_redundant_state);
 }
 
 RasterizerVulkan::~RasterizerVulkan() {
@@ -738,6 +739,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
     if (!use_color && !use_depth && !use_stencil) {
         return;
     }
+    DisturbEmittedDynamicState();
 
     std::scoped_lock lock{texture_cache.mutex};
     texture_cache.UpdateRenderTargets(true);
@@ -914,6 +916,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
 void RasterizerVulkan::DispatchCompute() {
     FlushWork();
     gpu_memory->FlushCaching();
+    DisturbEmittedDynamicState();
 
     ComputePipeline* const pipeline{pipeline_cache.CurrentComputePipeline()};
     if (!pipeline) {
@@ -1423,7 +1426,32 @@ bool AccelerateDMA::BufferToImage(const Tegra::DMA::ImageCopy& copy_info,
     return DmaBufferImageCopy<true>(copy_info, buffer_operand, image_operand);
 }
 
+void RasterizerVulkan::SyncEmittedDynamicState() {
+    if (!skip_redundant_state_) {
+        return;
+    }
+    const u32 generation = state_tracker.EmittedGeneration();
+    if (emitted_generation_ != generation) {
+        emitted_dynamic_state_.Invalidate();
+        emitted_generation_ = generation;
+    }
+}
+
+void RasterizerVulkan::DisturbEmittedDynamicState() {
+    if (!skip_redundant_state_) {
+        return;
+    }
+    state_tracker.InvalidateEmittedDynamicState();
+    emitted_dynamic_state_.Invalidate();
+    emitted_generation_ = state_tracker.EmittedGeneration();
+}
+
+bool RasterizerVulkan::SkipEmitted(Karvex::LastBytes& slot, const void* data, std::size_t size) {
+    return slot.ShouldSkip(skip_redundant_state_, data, size);
+}
+
 void RasterizerVulkan::UpdateDynamicStates(float depth_range_scale) {
+    SyncEmittedDynamicState();
     auto& regs = maxwell3d->regs;
     auto& flags = maxwell3d->dirty.flags;
     const auto topology = maxwell3d->draw_manager.draw_state.topology;
@@ -1453,10 +1481,12 @@ void RasterizerVulkan::UpdateDynamicStates(float depth_range_scale) {
             UpdateStencilTestEnable(regs);
         }
         if (topology_changed) {
-            scheduler.Record([topology_vk = MaxwellToVK::PrimitiveTopology(device, topology)](
-                                 vk::CommandBuffer cmdbuf) {
-                cmdbuf.SetPrimitiveTopologyEXT(topology_vk);
-            });
+            const VkPrimitiveTopology topology_vk = MaxwellToVK::PrimitiveTopology(device, topology);
+            if (!SkipEmitted(emitted_dynamic_state_.topology, &topology_vk, sizeof(topology_vk))) {
+                scheduler.Record([topology_vk](vk::CommandBuffer cmdbuf) {
+                    cmdbuf.SetPrimitiveTopologyEXT(topology_vk);
+                });
+            }
         }
     }
 
@@ -1560,13 +1590,16 @@ void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& reg
             .minDepth = 0.0f,
             .maxDepth = 1.0f,
         };
-        scheduler.Record([this, viewport](vk::CommandBuffer cmdbuf) {
-            const u32 num_viewports = std::min<u32>(device.GetMaxViewports(), Maxwell::NumViewports);
-            std::array<VkViewport, Maxwell::NumViewports> viewport_list{};
-            viewport_list.fill(viewport);
-            const vk::Span<VkViewport> viewports(viewport_list.data(), num_viewports);
-            cmdbuf.SetViewport(0, viewports);
-        });
+        const u32 num_viewports = std::min<u32>(device.GetMaxViewports(), Maxwell::NumViewports);
+        std::array<VkViewport, Maxwell::NumViewports> viewport_list{};
+        viewport_list.fill(viewport);
+        if (!SkipEmitted(emitted_dynamic_state_.viewports, viewport_list.data(),
+                         sizeof(VkViewport) * num_viewports)) {
+            scheduler.Record([viewport_list, num_viewports](vk::CommandBuffer cmdbuf) {
+                const vk::Span<VkViewport> viewports(viewport_list.data(), num_viewports);
+                cmdbuf.SetViewport(0, viewports);
+            });
+        }
         return;
     }
     const bool is_rescaling{texture_cache.IsRescaling()};
@@ -1581,8 +1614,12 @@ void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& reg
         GetViewportState(device, regs, 12, scale), GetViewportState(device, regs, 13, scale),
         GetViewportState(device, regs, 14, scale), GetViewportState(device, regs, 15, scale),
     };
-    scheduler.Record([this, viewport_list](vk::CommandBuffer cmdbuf) {
-        const u32 num_viewports = std::min<u32>(device.GetMaxViewports(), Maxwell::NumViewports);
+    const u32 num_viewports = std::min<u32>(device.GetMaxViewports(), Maxwell::NumViewports);
+    if (SkipEmitted(emitted_dynamic_state_.viewports, viewport_list.data(),
+                    sizeof(VkViewport) * num_viewports)) {
+        return;
+    }
+    scheduler.Record([viewport_list, num_viewports](vk::CommandBuffer cmdbuf) {
         const vk::Span<VkViewport> viewports(viewport_list.data(), num_viewports);
         cmdbuf.SetViewport(0, viewports);
     });
@@ -1605,13 +1642,16 @@ void RasterizerVulkan::UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs
         scissor.offset.y = static_cast<int32_t>(y);
         scissor.extent.width  = width;
         scissor.extent.height = height;
-        scheduler.Record([this, scissor](vk::CommandBuffer cmdbuf) {
-            const u32 num_scissors = std::min<u32>(device.GetMaxViewports(), Maxwell::NumViewports);
-            std::array<VkRect2D, Maxwell::NumViewports> scissor_list{};
-            scissor_list.fill(scissor);
-            const vk::Span<VkRect2D> scissors(scissor_list.data(), num_scissors);
-            cmdbuf.SetScissor(0, scissors);
-        });
+        const u32 num_scissors = std::min<u32>(device.GetMaxViewports(), Maxwell::NumViewports);
+        std::array<VkRect2D, Maxwell::NumViewports> scissor_list{};
+        scissor_list.fill(scissor);
+        if (!SkipEmitted(emitted_dynamic_state_.scissors, scissor_list.data(),
+                         sizeof(VkRect2D) * num_scissors)) {
+            scheduler.Record([scissor_list, num_scissors](vk::CommandBuffer cmdbuf) {
+                const vk::Span<VkRect2D> scissors(scissor_list.data(), num_scissors);
+                cmdbuf.SetScissor(0, scissors);
+            });
+        }
         return;
     }
     u32 up_scale = 1;
@@ -1638,8 +1678,12 @@ void RasterizerVulkan::UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs
         GetScissorState(regs, 14, up_scale, down_shift),
         GetScissorState(regs, 15, up_scale, down_shift),
     };
-    scheduler.Record([this, scissor_list](vk::CommandBuffer cmdbuf) {
-        const u32 num_scissors = std::min<u32>(device.GetMaxViewports(), Maxwell::NumViewports);
+    const u32 num_scissors = std::min<u32>(device.GetMaxViewports(), Maxwell::NumViewports);
+    if (SkipEmitted(emitted_dynamic_state_.scissors, scissor_list.data(),
+                    sizeof(VkRect2D) * num_scissors)) {
+        return;
+    }
+    scheduler.Record([scissor_list, num_scissors](vk::CommandBuffer cmdbuf) {
         const vk::Span<VkRect2D> scissors(scissor_list.data(), num_scissors);
         cmdbuf.SetScissor(0, scissors);
     });
@@ -1675,8 +1719,15 @@ void RasterizerVulkan::UpdateDepthBias(Tegra::Engines::Maxwell3D::Regs& regs, fl
 
     // The fragment shader scales raster depth and its bias together.
     units /= depth_range_scale;
-    scheduler.Record([constant = units, clamp = regs.depth_bias_clamp / depth_range_scale,
-                      factor = regs.slope_scale_depth_bias, this](vk::CommandBuffer cmdbuf) {
+    const float bias_constant = units;
+    const float bias_clamp = regs.depth_bias_clamp / depth_range_scale;
+    const float bias_factor = regs.slope_scale_depth_bias;
+    const std::array<float, 3> bias_payload{bias_constant, bias_clamp, bias_factor};
+    if (SkipEmitted(emitted_dynamic_state_.depth_bias, bias_payload.data(), sizeof(bias_payload))) {
+        return;
+    }
+    scheduler.Record([constant = bias_constant, clamp = bias_clamp, factor = bias_factor,
+                      this](vk::CommandBuffer cmdbuf) {
         if (device.IsExtDepthBiasControlSupported()) {
             static VkDepthBiasRepresentationInfoEXT bias_info{
                 .sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT,
@@ -1699,6 +1750,10 @@ void RasterizerVulkan::UpdateBlendConstants(Tegra::Engines::Maxwell3D::Regs& reg
     }
     const std::array blend_color = {regs.blend_color.r, regs.blend_color.g, regs.blend_color.b,
                                     regs.blend_color.a};
+    if (SkipEmitted(emitted_dynamic_state_.blend_constants, blend_color.data(),
+                    sizeof(blend_color))) {
+        return;
+    }
     scheduler.Record(
         [blend_color](vk::CommandBuffer cmdbuf) { cmdbuf.SetBlendConstants(blend_color.data()); });
 }
@@ -1707,8 +1762,13 @@ void RasterizerVulkan::UpdateDepthBounds(Tegra::Engines::Maxwell3D::Regs& regs) 
     if (!state_tracker.TouchDepthBounds()) {
         return;
     }
-    scheduler.Record([min = regs.depth_bounds[0], max = regs.depth_bounds[1]](
-                         vk::CommandBuffer cmdbuf) { cmdbuf.SetDepthBounds(min, max); });
+    const std::array<float, 2> bounds{regs.depth_bounds[0], regs.depth_bounds[1]};
+    if (SkipEmitted(emitted_dynamic_state_.depth_bounds, bounds.data(), sizeof(bounds))) {
+        return;
+    }
+    scheduler.Record([min = bounds[0], max = bounds[1]](vk::CommandBuffer cmdbuf) {
+        cmdbuf.SetDepthBounds(min, max);
+    });
 }
 
 void RasterizerVulkan::UpdateStencilFaces(Tegra::Engines::Maxwell3D::Regs& regs) {
@@ -1742,6 +1802,12 @@ void RasterizerVulkan::UpdateStencilFaces(Tegra::Engines::Maxwell3D::Regs& regs)
             if (!changed) {
                 return;
             }
+            const std::array<u32, 3> payload{regs.stencil_front_ref, regs.stencil_back_ref,
+                                             regs.stencil_two_side_enable};
+            if (SkipEmitted(emitted_dynamic_state_.stencil_reference, payload.data(),
+                            sizeof(payload))) {
+                return;
+            }
             scheduler.Record([front_ref = regs.stencil_front_ref, back_ref = regs.stencil_back_ref,
                               two_sided = regs.stencil_two_side_enable](vk::CommandBuffer cmdbuf) {
                 const bool set_back = two_sided && front_ref != back_ref;
@@ -1772,6 +1838,12 @@ void RasterizerVulkan::UpdateStencilFaces(Tegra::Engines::Maxwell3D::Regs& regs)
                 changed = front_changed || back_changed;
             }
             if (!changed) {
+                return;
+            }
+            const std::array<u32, 3> payload{regs.stencil_front_mask, regs.stencil_back_mask,
+                                             regs.stencil_two_side_enable};
+            if (SkipEmitted(emitted_dynamic_state_.stencil_write_mask, payload.data(),
+                            sizeof(payload))) {
                 return;
             }
             scheduler.Record([front_write_mask = regs.stencil_front_mask,
@@ -1807,6 +1879,12 @@ void RasterizerVulkan::UpdateStencilFaces(Tegra::Engines::Maxwell3D::Regs& regs)
             if (!changed) {
                 return;
             }
+            const std::array<u32, 3> payload{regs.stencil_front_func_mask, regs.stencil_back_func_mask,
+                                             regs.stencil_two_side_enable};
+            if (SkipEmitted(emitted_dynamic_state_.stencil_compare_mask, payload.data(),
+                            sizeof(payload))) {
+                return;
+            }
             scheduler.Record([front_test_mask = regs.stencil_front_func_mask,
                               back_test_mask = regs.stencil_back_func_mask,
                               two_sided = regs.stencil_two_side_enable](vk::CommandBuffer cmdbuf) {
@@ -1830,6 +1908,9 @@ void RasterizerVulkan::UpdateLineWidth(Tegra::Engines::Maxwell3D::Regs& regs) {
     }
     const float width =
         regs.line_anti_alias_enable ? regs.line_width_smooth : regs.line_width_aliased;
+    if (SkipEmitted(emitted_dynamic_state_.line_width, &width, sizeof(width))) {
+        return;
+    }
     scheduler.Record([width](vk::CommandBuffer cmdbuf) { cmdbuf.SetLineWidth(width); });
 }
 
@@ -1837,10 +1918,12 @@ void RasterizerVulkan::UpdateCullMode(Tegra::Engines::Maxwell3D::Regs& regs) {
     if (!state_tracker.TouchCullMode()) {
         return;
     }
-    scheduler.Record([enabled = regs.gl_cull_test_enabled,
-                      cull_face = regs.gl_cull_face](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetCullModeEXT(enabled ? MaxwellToVK::CullFace(cull_face) : VK_CULL_MODE_NONE);
-    });
+    const VkCullModeFlags cull_mode =
+        regs.gl_cull_test_enabled ? MaxwellToVK::CullFace(regs.gl_cull_face) : VK_CULL_MODE_NONE;
+    if (SkipEmitted(emitted_dynamic_state_.cull_mode, &cull_mode, sizeof(cull_mode))) {
+        return;
+    }
+    scheduler.Record([cull_mode](vk::CommandBuffer cmdbuf) { cmdbuf.SetCullModeEXT(cull_mode); });
 }
 
 void RasterizerVulkan::UpdateDepthBoundsTestEnable(Tegra::Engines::Maxwell3D::Regs& regs) {
@@ -1852,6 +1935,10 @@ void RasterizerVulkan::UpdateDepthBoundsTestEnable(Tegra::Engines::Maxwell3D::Re
         LOG_WARNING(Render_Vulkan, "Depth bounds is enabled but not supported");
         enabled = false;
     }
+    const VkBool32 enable_vk = enabled ? VK_TRUE : VK_FALSE;
+    if (SkipEmitted(emitted_dynamic_state_.depth_bounds_enable, &enable_vk, sizeof(enable_vk))) {
+        return;
+    }
     scheduler.Record([enable = enabled](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetDepthBoundsTestEnableEXT(enable);
     });
@@ -1861,18 +1948,22 @@ void RasterizerVulkan::UpdateDepthTestEnable(Tegra::Engines::Maxwell3D::Regs& re
     if (!state_tracker.TouchDepthTestEnable()) {
         return;
     }
-    scheduler.Record([enable = regs.depth_test_enable](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetDepthTestEnableEXT(enable);
-    });
+    const u32 enable = regs.depth_test_enable;
+    if (SkipEmitted(emitted_dynamic_state_.depth_test_enable, &enable, sizeof(enable))) {
+        return;
+    }
+    scheduler.Record([enable](vk::CommandBuffer cmdbuf) { cmdbuf.SetDepthTestEnableEXT(enable); });
 }
 
 void RasterizerVulkan::UpdateDepthWriteEnable(Tegra::Engines::Maxwell3D::Regs& regs) {
     if (!state_tracker.TouchDepthWriteEnable()) {
         return;
     }
-    scheduler.Record([enable = regs.depth_write_enabled](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetDepthWriteEnableEXT(enable);
-    });
+    const u32 enable = regs.depth_write_enabled;
+    if (SkipEmitted(emitted_dynamic_state_.depth_write_enable, &enable, sizeof(enable))) {
+        return;
+    }
+    scheduler.Record([enable](vk::CommandBuffer cmdbuf) { cmdbuf.SetDepthWriteEnableEXT(enable); });
 }
 
 void RasterizerVulkan::UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::Regs& regs) {
@@ -1888,6 +1979,10 @@ void RasterizerVulkan::UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::R
         enable = IsPrimitiveRestartSupported(device, topology);
     }
 
+    const VkBool32 enable_vk = enable ? VK_TRUE : VK_FALSE;
+    if (SkipEmitted(emitted_dynamic_state_.primitive_restart, &enable_vk, sizeof(enable_vk))) {
+        return;
+    }
     scheduler.Record([enable](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetPrimitiveRestartEnableEXT(enable);
     });
@@ -1897,8 +1992,12 @@ void RasterizerVulkan::UpdateRasterizerDiscardEnable(Tegra::Engines::Maxwell3D::
     if (!state_tracker.TouchRasterizerDiscardEnable()) {
         return;
     }
-    scheduler.Record([disable = regs.rasterize_enable](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetRasterizerDiscardEnableEXT(disable == 0);
+    const VkBool32 discard = regs.rasterize_enable == 0 ? VK_TRUE : VK_FALSE;
+    if (SkipEmitted(emitted_dynamic_state_.rasterizer_discard, &discard, sizeof(discard))) {
+        return;
+    }
+    scheduler.Record([discard](vk::CommandBuffer cmdbuf) {
+        cmdbuf.SetRasterizerDiscardEnableEXT(discard);
     });
 }
 
@@ -1911,10 +2010,14 @@ void RasterizerVulkan::UpdateConservativeRasterizationMode(Tegra::Engines::Maxwe
         return;
     }
 
-    scheduler.Record([enable = regs.conservative_raster_enable](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetConservativeRasterizationModeEXT(
-            enable ? VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT
-                   : VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT);
+    const VkConservativeRasterizationModeEXT mode =
+        regs.conservative_raster_enable ? VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT
+                                        : VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT;
+    if (SkipEmitted(emitted_dynamic_state_.conservative, &mode, sizeof(mode))) {
+        return;
+    }
+    scheduler.Record([mode](vk::CommandBuffer cmdbuf) {
+        cmdbuf.SetConservativeRasterizationModeEXT(mode);
     });
 }
 
@@ -1927,9 +2030,11 @@ void RasterizerVulkan::UpdateLineStippleEnable(Tegra::Engines::Maxwell3D::Regs& 
         return;
     }
 
-    scheduler.Record([enable = regs.line_stipple_enable](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetLineStippleEnableEXT(enable);
-    });
+    const u32 enable = regs.line_stipple_enable;
+    if (SkipEmitted(emitted_dynamic_state_.line_stipple_enable, &enable, sizeof(enable))) {
+        return;
+    }
+    scheduler.Record([enable](vk::CommandBuffer cmdbuf) { cmdbuf.SetLineStippleEnableEXT(enable); });
 }
 
 void RasterizerVulkan::UpdateLineRasterizationMode(Tegra::Engines::Maxwell3D::Regs& regs) {
@@ -1963,6 +2068,9 @@ void RasterizerVulkan::UpdateLineRasterizationMode(Tegra::Engines::Maxwell3D::Re
                             "using rectangular rasterization");
             });
         }
+    }
+    if (SkipEmitted(emitted_dynamic_state_.line_raster, &mode, sizeof(mode))) {
+        return;
     }
     scheduler.Record([mode](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetLineRasterizationModeEXT(mode);
@@ -2000,6 +2108,9 @@ void RasterizerVulkan::UpdateDepthBiasEnable(Tegra::Engines::Maxwell3D::Regs& re
     };
     const u32 topology_index = u32(maxwell3d->draw_manager.draw_state.topology);
     const u32 enable = enabled_lut[POLYGON_OFFSET_ENABLE_LUT[topology_index]];
+    if (SkipEmitted(emitted_dynamic_state_.depth_bias_enable, &enable, sizeof(enable))) {
+        return;
+    }
     scheduler.Record([enable](vk::CommandBuffer cmdbuf) { cmdbuf.SetDepthBiasEnableEXT(enable != 0); });
 }
 
@@ -2010,9 +2121,11 @@ void RasterizerVulkan::UpdateLogicOpEnable(Tegra::Engines::Maxwell3D::Regs& regs
     if (!device.SupportsDynamicState3LogicOpEnable()) {
         return;
     }
-    scheduler.Record([enable = regs.logic_op.enable](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetLogicOpEnableEXT(enable != 0);
-    });
+    const u32 enable = regs.logic_op.enable;
+    if (SkipEmitted(emitted_dynamic_state_.logic_op_enable, &enable, sizeof(enable))) {
+        return;
+    }
+    scheduler.Record([enable](vk::CommandBuffer cmdbuf) { cmdbuf.SetLogicOpEnableEXT(enable != 0); });
 }
 
 void RasterizerVulkan::UpdateDepthClampEnable(Tegra::Engines::Maxwell3D::Regs& regs) {
@@ -2024,6 +2137,10 @@ void RasterizerVulkan::UpdateDepthClampEnable(Tegra::Engines::Maxwell3D::Regs& r
     }
     const bool is_enabled =
         MaxwellDepthClampClip(regs, device.IsExtDepthClipEnableSupported()).clamp;
+    const VkBool32 enable_vk = is_enabled ? VK_TRUE : VK_FALSE;
+    if (SkipEmitted(emitted_dynamic_state_.depth_clamp, &enable_vk, sizeof(enable_vk))) {
+        return;
+    }
     scheduler.Record(
         [is_enabled](vk::CommandBuffer cmdbuf) { cmdbuf.SetDepthClampEnableEXT(is_enabled); });
 }
@@ -2038,6 +2155,10 @@ void RasterizerVulkan::UpdateAlphaToCoverageEnable(Tegra::Engines::Maxwell3D::Re
     GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
     const bool enable = pipeline != nullptr && pipeline->SupportsAlphaToCoverage() &&
                         regs.anti_alias_alpha_control.alpha_to_coverage != 0;
+    const VkBool32 enable_vk = enable ? VK_TRUE : VK_FALSE;
+    if (SkipEmitted(emitted_dynamic_state_.alpha_to_coverage, &enable_vk, sizeof(enable_vk))) {
+        return;
+    }
     scheduler.Record([enable](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetAlphaToCoverageEnableEXT(enable ? VK_TRUE : VK_FALSE);
     });
@@ -2058,6 +2179,10 @@ void RasterizerVulkan::UpdateAlphaToOneEnable(Tegra::Engines::Maxwell3D::Regs& r
     GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
     const bool enable = pipeline != nullptr && pipeline->SupportsAlphaToOne() &&
                         regs.anti_alias_alpha_control.alpha_to_one != 0;
+    const VkBool32 enable_vk = enable ? VK_TRUE : VK_FALSE;
+    if (SkipEmitted(emitted_dynamic_state_.alpha_to_one, &enable_vk, sizeof(enable_vk))) {
+        return;
+    }
     scheduler.Record([enable](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetAlphaToOneEnableEXT(enable ? VK_TRUE : VK_FALSE);
     });
@@ -2067,9 +2192,11 @@ void RasterizerVulkan::UpdateDepthCompareOp(Tegra::Engines::Maxwell3D::Regs& reg
     if (!state_tracker.TouchDepthCompareOp()) {
         return;
     }
-    scheduler.Record([func = regs.depth_test_func](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetDepthCompareOpEXT(MaxwellToVK::ComparisonOp(func));
-    });
+    const VkCompareOp compare = MaxwellToVK::ComparisonOp(regs.depth_test_func);
+    if (SkipEmitted(emitted_dynamic_state_.depth_compare, &compare, sizeof(compare))) {
+        return;
+    }
+    scheduler.Record([compare](vk::CommandBuffer cmdbuf) { cmdbuf.SetDepthCompareOpEXT(compare); });
 }
 
 void RasterizerVulkan::UpdateFrontFace(Tegra::Engines::Maxwell3D::Regs& regs) {
@@ -2081,6 +2208,9 @@ void RasterizerVulkan::UpdateFrontFace(Tegra::Engines::Maxwell3D::Regs& regs) {
     if (regs.window_origin.flip_y != 0) {
         front_face = front_face == VK_FRONT_FACE_CLOCKWISE ? VK_FRONT_FACE_COUNTER_CLOCKWISE
                                                            : VK_FRONT_FACE_CLOCKWISE;
+    }
+    if (SkipEmitted(emitted_dynamic_state_.front_face, &front_face, sizeof(front_face))) {
+        return;
     }
     scheduler.Record(
         [front_face](vk::CommandBuffer cmdbuf) { cmdbuf.SetFrontFaceEXT(front_face); });
@@ -2100,6 +2230,18 @@ void RasterizerVulkan::UpdateStencilOp(Tegra::Engines::Maxwell3D::Regs& regs) {
         const Maxwell::StencilOp::Op back_zfail = regs.stencil_back_op.zfail;
         const Maxwell::StencilOp::Op back_zpass = regs.stencil_back_op.zpass;
         const Maxwell::ComparisonOp back_compare = regs.stencil_back_op.func;
+        const std::array<u32, 9> payload{1U,
+                                         static_cast<u32>(fail),
+                                         static_cast<u32>(zfail),
+                                         static_cast<u32>(zpass),
+                                         static_cast<u32>(compare),
+                                         static_cast<u32>(back_fail),
+                                         static_cast<u32>(back_zfail),
+                                         static_cast<u32>(back_zpass),
+                                         static_cast<u32>(back_compare)};
+        if (SkipEmitted(emitted_dynamic_state_.stencil_op, payload.data(), sizeof(payload))) {
+            return;
+        }
         scheduler.Record([fail, zfail, zpass, compare, back_fail, back_zfail, back_zpass,
                           back_compare](vk::CommandBuffer cmdbuf) {
             cmdbuf.SetStencilOpEXT(VK_STENCIL_FACE_FRONT_BIT, MaxwellToVK::StencilOp(fail),
@@ -2112,6 +2254,18 @@ void RasterizerVulkan::UpdateStencilOp(Tegra::Engines::Maxwell3D::Regs& regs) {
         });
     } else {
         // Front face defines the stencil op of both faces
+        const std::array<u32, 9> payload{0U,
+                                         static_cast<u32>(fail),
+                                         static_cast<u32>(zfail),
+                                         static_cast<u32>(zpass),
+                                         static_cast<u32>(compare),
+                                         0U,
+                                         0U,
+                                         0U,
+                                         0U};
+        if (SkipEmitted(emitted_dynamic_state_.stencil_op, payload.data(), sizeof(payload))) {
+            return;
+        }
         scheduler.Record([fail, zfail, zpass, compare](vk::CommandBuffer cmdbuf) {
             cmdbuf.SetStencilOpEXT(VK_STENCIL_FACE_FRONT_AND_BACK, MaxwellToVK::StencilOp(fail),
                                    MaxwellToVK::StencilOp(zpass), MaxwellToVK::StencilOp(zfail),
@@ -2127,6 +2281,9 @@ void RasterizerVulkan::UpdateLogicOp(Tegra::Engines::Maxwell3D::Regs& regs) {
     const auto op_value = static_cast<u32>(regs.logic_op.op);
     auto op = op_value >= 0x1500 && op_value < 0x1510 ? static_cast<VkLogicOp>(op_value - 0x1500)
                                                       : VK_LOGIC_OP_NO_OP;
+    if (SkipEmitted(emitted_dynamic_state_.logic_op, &op, sizeof(op))) {
+        return;
+    }
     scheduler.Record([op](vk::CommandBuffer cmdbuf) { cmdbuf.SetLogicOpEXT(op); });
 }
 
@@ -2153,9 +2310,12 @@ void RasterizerVulkan::UpdateBlending(Tegra::Engines::Maxwell3D::Regs& regs) {
                 current |= VK_COLOR_COMPONENT_A_BIT;
             }
         }
-        scheduler.Record([setup_masks](vk::CommandBuffer cmdbuf) {
-            cmdbuf.SetColorWriteMaskEXT(0, setup_masks);
-        });
+        if (!SkipEmitted(emitted_dynamic_state_.blend_masks, setup_masks.data(),
+                         sizeof(setup_masks))) {
+            scheduler.Record([setup_masks](vk::CommandBuffer cmdbuf) {
+                cmdbuf.SetColorWriteMaskEXT(0, setup_masks);
+            });
+        }
     }
 
     if (state_tracker.TouchBlendEnable()) {
@@ -2170,9 +2330,12 @@ void RasterizerVulkan::UpdateBlending(Tegra::Engines::Maxwell3D::Regs& regs) {
             setup_enables[index] =
                 (!is_integer && regs.blend.enable[index] != 0) ? VK_TRUE : VK_FALSE;
         }
-        scheduler.Record([setup_enables](vk::CommandBuffer cmdbuf) {
-            cmdbuf.SetColorBlendEnableEXT(0, setup_enables);
-        });
+        if (!SkipEmitted(emitted_dynamic_state_.blend_enables, setup_enables.data(),
+                         sizeof(setup_enables))) {
+            scheduler.Record([setup_enables](vk::CommandBuffer cmdbuf) {
+                cmdbuf.SetColorBlendEnableEXT(0, setup_enables);
+            });
+        }
     }
 
     if (state_tracker.TouchBlendEquations()) {
@@ -2212,9 +2375,12 @@ void RasterizerVulkan::UpdateBlending(Tegra::Engines::Maxwell3D::Regs& regs) {
             }
         }
 
-        scheduler.Record([setup_blends](vk::CommandBuffer cmdbuf) {
-            cmdbuf.SetColorBlendEquationEXT(0, setup_blends);
-        });
+        if (!SkipEmitted(emitted_dynamic_state_.blend_equations, setup_blends.data(),
+                         sizeof(setup_blends))) {
+            scheduler.Record([setup_blends](vk::CommandBuffer cmdbuf) {
+                cmdbuf.SetColorBlendEquationEXT(0, setup_blends);
+            });
+        }
     }
 }
 
@@ -2227,6 +2393,10 @@ void RasterizerVulkan::UpdateColorWriteEnable(Tegra::Engines::Maxwell3D::Regs& r
         const auto& mask = regs.color_mask[regs.color_mask_common ? 0 : index];
         setup_enables[index] = (mask.R || mask.G || mask.B || mask.A) ? VK_TRUE : VK_FALSE;
     }
+    if (SkipEmitted(emitted_dynamic_state_.color_write, setup_enables.data(),
+                    sizeof(setup_enables))) {
+        return;
+    }
     scheduler.Record([setup_enables](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetColorWriteEnableEXT(setup_enables);
     });
@@ -2236,9 +2406,11 @@ void RasterizerVulkan::UpdateStencilTestEnable(Tegra::Engines::Maxwell3D::Regs& 
     if (!state_tracker.TouchStencilTestEnable()) {
         return;
     }
-    scheduler.Record([enable = regs.stencil_enable](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetStencilTestEnableEXT(enable);
-    });
+    const u32 enable = regs.stencil_enable;
+    if (SkipEmitted(emitted_dynamic_state_.stencil_test_enable, &enable, sizeof(enable))) {
+        return;
+    }
+    scheduler.Record([enable](vk::CommandBuffer cmdbuf) { cmdbuf.SetStencilTestEnableEXT(enable); });
 }
 
 void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) {
@@ -2297,6 +2469,27 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
         dirty[Dirty::VertexBinding0 + index] = false;
     }
 
+    std::array<u8, 4096> packed{};
+    const std::size_t binding_bytes = bindings.size() * sizeof(VkVertexInputBindingDescription2EXT);
+    const std::size_t attribute_bytes =
+        attributes.size() * sizeof(VkVertexInputAttributeDescription2EXT);
+    const std::size_t packed_bytes = sizeof(u32) * 2 + binding_bytes + attribute_bytes;
+    if (packed_bytes <= packed.size()) {
+        const u32 binding_count = static_cast<u32>(bindings.size());
+        const u32 attribute_count = static_cast<u32>(attributes.size());
+        std::memcpy(packed.data(), &binding_count, sizeof(binding_count));
+        std::memcpy(packed.data() + sizeof(u32), &attribute_count, sizeof(attribute_count));
+        if (binding_bytes != 0) {
+            std::memcpy(packed.data() + sizeof(u32) * 2, bindings.data(), binding_bytes);
+        }
+        if (attribute_bytes != 0) {
+            std::memcpy(packed.data() + sizeof(u32) * 2 + binding_bytes, attributes.data(),
+                        attribute_bytes);
+        }
+        if (SkipEmitted(emitted_dynamic_state_.vertex_input, packed.data(), packed_bytes)) {
+            return;
+        }
+    }
     scheduler.Record([bindings, attributes](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetVertexInputEXT(bindings, attributes);
     });

@@ -27,6 +27,9 @@ add_executable(tests
     input_common/calibration_configuration_job.cpp
 )
 
+file(GLOB KARVEX_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.h")
+target_sources(tests PRIVATE ${KARVEX_SOURCES})
+
 create_target_directory_groups(tests)
 
 target_link_libraries(tests PRIVATE common core input_common video_core)

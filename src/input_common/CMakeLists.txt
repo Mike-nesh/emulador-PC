@@ -92,6 +92,9 @@ if (ENABLE_LIBUSB)
     target_compile_definitions(input_common PRIVATE ENABLE_LIBUSB)
 endif()
 
+file(GLOB KARVEX_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.h")
+target_sources(input_common PRIVATE ${KARVEX_SOURCES})
+
 create_target_directory_groups(input_common)
 target_link_libraries(input_common PRIVATE common)
 if (BOOST_NO_HEADERS)

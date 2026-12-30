@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <iterator>
 #include <utility>
 #include <filesystem>
@@ -18,6 +19,7 @@
 #include "common/logging.h"
 #include "core/file_sys/vfs/vfs.h"
 #include "core/file_sys/vfs/vfs_real.h"
+#include "core/karvex/io_readahead.h"
 
 // For FileTimeStampRaw
 #include <sys/stat.h>
@@ -31,6 +33,7 @@
 #endif
 
 import common.fs;
+import common.settings;
 
 namespace FileSys {
 
@@ -383,7 +386,11 @@ RealVfsFile::RealVfsFile(RealVfsFilesystem& base_, std::unique_ptr<FileReference
                          std::optional<std::string> parent_path_)
     : base(base_), reference(std::move(reference_)), path(path_),
       parent_path(parent_path_ ? std::move(*parent_path_) : FS::GetParentPath(path_)),
-      path_components(FS::SplitPathComponentsCopy(path_)), size(size_), perms(perms_) {}
+      path_components(FS::SplitPathComponentsCopy(path_)), size(size_), perms(perms_) {
+    if (Settings::KarvexValue(Settings::values.karvex_io_readahead) && perms == OpenMode::Read) {
+        readahead = std::make_unique<Core::Karvex::IoReadahead>();
+    }
+}
 
 RealVfsFile::~RealVfsFile() {
     base.DropReference(std::move(reference));
@@ -418,6 +425,9 @@ bool RealVfsFile::Resize(std::size_t new_size) {
     if (!IsWritable()) {
         return false;
     }
+    if (readahead) {
+        readahead->Invalidate();
+    }
     size.reset();
     auto lk = base.RefreshReference(path, perms, *reference);
     return reference->file ? reference->file->SetSize(new_size) : false;
@@ -445,15 +455,35 @@ bool RealVfsFile::IsReadable() const {
 
 std::size_t RealVfsFile::Read(u8* data, std::size_t length, std::size_t offset) const {
     auto lk = base.RefreshReference(path, perms, *reference);
-    if (!reference->file || !reference->file->Seek(static_cast<s64>(offset))) {
-        return 0;
+    if (!readahead) {
+        if (!reference->file || !reference->file->Seek(static_cast<s64>(offset))) {
+            return 0;
+        }
+        return reference->file->ReadSpan(std::span{data, length});
     }
-    return reference->file->ReadSpan(std::span{data, length});
+
+    const auto disk_read = [this](unsigned char* dest, std::size_t dest_length,
+                                  std::size_t dest_offset) -> std::size_t {
+        if (!reference->file || !reference->file->Seek(static_cast<s64>(dest_offset))) {
+            return 0;
+        }
+        return reference->file->ReadSpan(std::span{dest, dest_length});
+    };
+    std::size_t file_size = 0;
+    if (size) {
+        file_size = static_cast<std::size_t>(*size);
+    } else if (reference->file) {
+        file_size = static_cast<std::size_t>(reference->file->GetSize());
+    }
+    return readahead->Read(data, length, offset, file_size, disk_read);
 }
 
 std::size_t RealVfsFile::Write(const u8* data, std::size_t length, std::size_t offset) {
     if (!IsWritable()) {
         return 0;
+    }
+    if (readahead) {
+        readahead->Invalidate();
     }
     size.reset();
     auto lk = base.RefreshReference(path, perms, *reference);

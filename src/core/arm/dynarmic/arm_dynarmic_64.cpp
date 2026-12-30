@@ -94,19 +94,28 @@ bool DynarmicCallbacks64::MemoryWriteExclusive128(u64 vaddr, Dynarmic::A64::Vect
 }
 
 void DynarmicCallbacks64::InstructionCacheOperationRaised(Dynarmic::A64::InstructionCacheOperation op, u64 value) {
-    last_code_addr = u64(-1); //invalidate cached page
+    if (!m_parent.m_karvex_cpu_tuning) {
+        last_code_addr = u64(-1); //invalidate cached page
+    }
     switch (op) {
     case Dynarmic::A64::InstructionCacheOperation::InvalidateByVAToPoU: {
         static constexpr u64 ICACHE_LINE_SIZE = 64;
         const u64 cache_line_start = value & ~(ICACHE_LINE_SIZE - 1);
+        if (m_parent.m_karvex_cpu_tuning &&
+            Core::Karvex::ShouldDropCodePageCache(last_code_addr, cache_line_start,
+                                                  ICACHE_LINE_SIZE)) {
+            last_code_addr = u64(-1);
+        }
         m_parent.InvalidateCacheRange(cache_line_start, ICACHE_LINE_SIZE);
         break;
     }
     case Dynarmic::A64::InstructionCacheOperation::InvalidateAllToPoU:
+        last_code_addr = u64(-1);
         m_parent.ClearInstructionCache();
         break;
     case Dynarmic::A64::InstructionCacheOperation::InvalidateAllToPoUInnerSharable:
     default:
+        last_code_addr = u64(-1);
         LOG_DEBUG(Core_ARM, "Unprocesseed instruction cache operation: {}", op);
         break;
     }
@@ -432,6 +441,7 @@ ArmDynarmic64::ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProc
     : ArmInterface{uses_wall_clock}, m_system{system}, m_exclusive_monitor{exclusive_monitor}
     , m_cb(std::make_optional<DynarmicCallbacks64>(*this, process))
     , m_core_index{core_index}
+    , m_karvex_cpu_tuning{Settings::KarvexValue(Settings::values.karvex_cpu_tuning)}
 {
     if (uses_wall_clock && process->IsApplication()) {
         m_gate = &process->GetStallGate();
@@ -493,7 +503,10 @@ void ArmDynarmic64::ClearInstructionCache() {
 }
 
 void ArmDynarmic64::InvalidateCacheRange(u64 addr, std::size_t size) {
-    m_cb->last_code_addr = u64(-1);
+    if (!m_karvex_cpu_tuning ||
+        Core::Karvex::ShouldDropCodePageCache(m_cb->last_code_addr, addr, size)) {
+        m_cb->last_code_addr = u64(-1);
+    }
     m_jit->InvalidateCacheRange(addr, size);
 }
 

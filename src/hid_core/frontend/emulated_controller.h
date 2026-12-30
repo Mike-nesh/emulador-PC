@@ -17,6 +17,7 @@
 #include "hid_core/frontend/motion_input.h"
 #include "hid_core/hid_types.h"
 #include "hid_core/irsensor/irs_types.h"
+#include "hid_core/karvex/short_press.h"
 
 import common;
 import common.uuid;
@@ -330,8 +331,15 @@ public:
     /// Returns the latest status of button input for the hid::Npad service
     NpadButtonState GetNpadButtons() const;
 
+    /// Samples npad buttons for a guest HID tick, preserving short presses when enabled
+    NpadButtonState SampleNpadButtons() const;
+
     /// Returns the latest status of button input for the debug pad service
     DebugPadButton GetDebugPadButtons() const;
+
+    DebugPadButton SampleDebugPadButtons() const;
+    HomeButtonState SampleHomeButtons() const;
+    CaptureButtonState SampleCaptureButtons() const;
 
     /// Returns the latest status of stick input from the mouse
     AnalogSticks GetSticks() const;
@@ -635,6 +643,12 @@ private:
 
     // Stores the current status of all controller input
     ControllerStatus controller;
+
+    mutable std::mutex karvex_press_mutex;
+    mutable Karvex::MaskQueue karvex_npad_queue;
+    mutable Karvex::MaskQueue karvex_debug_queue;
+    mutable Karvex::MaskQueue karvex_home_queue;
+    mutable Karvex::MaskQueue karvex_capture_queue;
 };
 
 } // namespace Core::HID

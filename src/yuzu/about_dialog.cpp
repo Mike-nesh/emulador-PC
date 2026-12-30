@@ -9,6 +9,7 @@
 
 #include "ui_aboutdialog.h"
 #include "yuzu/about_dialog.h"
+#include "yuzu/karvex/logo.h"
 
 import common.scm;
 
@@ -24,11 +25,13 @@ AboutDialog::AboutDialog(QWidget* parent)
     const auto yuzu_build_version = override_build.empty() ? yuzu_build : override_build;
 
     ui->setupUi(this);
-    // Try and request the icon from Qt theme (Linux?)
-    const QIcon yuzu_logo = QIcon::fromTheme(QStringLiteral("org.yuzu_emu.yuzu"));
-    if (!yuzu_logo.isNull()) {
-        ui->labelLogo->setPixmap(yuzu_logo.pixmap(200));
-    }
+    ui->labelLogo->setPixmap(Karvex::LogoPixmap(200));
+    ui->labelAbout->setText(
+        QStringLiteral("<html><body><p>KARVEX, basado en Eden. Eden es un emulador experimental "
+                       "de código abierto para Nintendo Switch, con licencia GPLv3 o posterior. "
+                       "Eden se basa en el emulador yuzu, cuyo desarrollo terminó en marzo de "
+                       "2024.<br/><br/>Este software no debe usarse para jugar títulos que no "
+                       "hayas obtenido legalmente.</p></body></html>"));
     ui->labelBuildInfo->setText(
         ui->labelBuildInfo->text().arg(QString::fromStdString(yuzu_build_version),
                                        QString::fromUtf8(Common::g_build_date).left(10)));

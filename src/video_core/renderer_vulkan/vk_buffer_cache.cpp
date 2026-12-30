@@ -401,6 +401,10 @@ u64 BufferCacheRuntime::GetDeviceMemoryUsage() const {
     return device.GetDeviceMemoryUsage();
 }
 
+void BufferCacheRuntime::GetMemoryBudgetAndUsage(u64& budget, u64& usage) const {
+    device.GetMemoryBudgetAndUsage(budget, usage);
+}
+
 bool BufferCacheRuntime::CanReportMemoryUsage() const {
     return device.CanReportMemoryUsage();
 }

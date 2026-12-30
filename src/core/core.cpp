@@ -13,6 +13,7 @@
 #include "common/logging.h"
 #include "common/adpf.h"
 #include "core/core.h"
+#include "core/karvex/cpu_feature_check.h"
 
 #include "launch_timestamp_cache.h"
 #include "core/core_host.h"
@@ -457,6 +458,7 @@ const CpuManager& System::GetCpuManager() const {
 }
 
 void System::Initialize() {
+    Core::Karvex::CheckHostCpu();
     impl->Initialize(*this);
 }
 

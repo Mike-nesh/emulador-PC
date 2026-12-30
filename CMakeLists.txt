@@ -382,6 +382,9 @@ if (CXX_GCC OR CXX_CLANG)
     endif()
 endif()
 
+include(KarvexTuning)
+karvex_apply_cpu_tuning()
+
 # Configure C++ standard
 # ===========================
 

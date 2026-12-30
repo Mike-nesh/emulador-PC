@@ -300,6 +300,8 @@ const char* TranslateCategory(Category category) {
         return "Services";
     case Category::Paths:
         return "Paths";
+    case Category::Karvex:
+        return "Karvex";
     case Category::MaxEnum:
         break;
     }

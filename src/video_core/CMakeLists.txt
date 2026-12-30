@@ -486,4 +486,7 @@ if (ANDROID AND ARCHITECTURE_arm64)
     target_link_libraries(video_core PRIVATE adrenotools)
 endif()
 
+file(GLOB KARVEX_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/karvex/*.h")
+target_sources(video_core PRIVATE ${KARVEX_SOURCES})
+
 create_target_directory_groups(video_core)

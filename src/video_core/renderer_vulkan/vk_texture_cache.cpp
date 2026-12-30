@@ -18,6 +18,7 @@
 
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/gpu_logging/gpu_logging.h"
+#include "video_core/karvex/texture_policy.h"
 
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/renderer_vulkan/blit_image.h"
@@ -162,10 +163,29 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
           info.size.depth == 1;
 }
 
+[[nodiscard]] bool KeepExactAstcHost(const Device& device, const ImageInfo& info) {
+    return !device.IsOptimalAstcSupported() && VideoCommon::KarvexKeepExactAstc(info);
+}
+
+[[nodiscard]] std::span<const VkFormat> KarvexViewFormats(const Device& device,
+                                                          const ImageInfo& info,
+                                                          std::span<const VkFormat> formats) {
+    static constexpr std::array<VkFormat, 2> exact_formats{VK_FORMAT_A8B8G8R8_UNORM_PACK32,
+                                                           VK_FORMAT_A8B8G8R8_SRGB_PACK32};
+    if (!formats.empty() && KeepExactAstcHost(device, info)) {
+        return exact_formats;
+    }
+    return formats;
+}
+
 [[nodiscard]] VkImageCreateInfo MakeImageCreateInfo(const Device& device, const ImageInfo& info,
-                                                    std::optional<VkFormat> format_override = {}) {
+                                                    std::optional<VkFormat> format_override = {},
+                                                    std::optional<bool> keep_exact = {}) {
     auto format_info =
         MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, info.format);
+    if (!format_override && keep_exact.value_or(KeepExactAstcHost(device, info))) {
+        format_override = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+    }
     if (format_override) {
         format_info.format = *format_override;
         format_info.attachable = false;
@@ -231,11 +251,13 @@ u32 GetLinearTileHeight(const Device& device, const ImageInfo& info) {
 
 [[nodiscard]] vk::Image MakeImage(const Device& device, const MemoryAllocator& allocator,
                                   const ImageInfo& info, std::span<const VkFormat> view_formats,
-                                  std::optional<VkFormat> format_override = {}) {
+                                  std::optional<VkFormat> format_override = {},
+                                  std::optional<bool> keep_exact = {}) {
     if (info.type == ImageType::Buffer) {
         return vk::Image{};
     }
-    VkImageCreateInfo image_ci = MakeImageCreateInfo(device, info, format_override);
+    VkImageCreateInfo image_ci =
+        MakeImageCreateInfo(device, info, format_override, keep_exact);
     if (const u32 tile_height = GetLinearTileHeight(device, info)) {
         image_ci.extent.height = tile_height + 2;
         image_ci.arrayLayers = info.size.height / tile_height;
@@ -1934,6 +1956,10 @@ u64 TextureCacheRuntime::GetDeviceMemoryUsage() const {
     return device.GetDeviceMemoryUsage();
 }
 
+void TextureCacheRuntime::GetMemoryBudgetAndUsage(u64& budget, u64& usage) const {
+    device.GetMemoryBudgetAndUsage(budget, usage);
+}
+
 bool TextureCacheRuntime::CanDownloadMsaa(const VideoCommon::ImageInfo& info) const {
     const VkImageAspectFlags aspect_mask = ImageAspectMask(info.format);
     if ((aspect_mask & VK_IMAGE_ASPECT_COLOR_BIT) != 0) {
@@ -2016,7 +2042,8 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
       runtime{&runtime_},
       linear_tile_height{GetLinearTileHeight(runtime_.device, info)},
       original_image(MakeImage(runtime_.device, runtime_.memory_allocator, info,
-                               runtime->ViewFormats(info.format))),
+                               KarvexViewFormats(runtime_.device, info,
+                                                 runtime->ViewFormats(info.format)))),
       aspect_mask(ImageAspectMask(info.format)) {
     if (IsPixelFormatASTC(info.format) && !runtime->device.IsOptimalAstcSupported()) {
         switch (Settings::values.accelerate_astc.GetValue()) {
@@ -2495,7 +2522,8 @@ VkImageView Image::StorageImageView(s32 level) noexcept {
     if (!view) {
         auto format_info =
             MaxwellToVK::SurfaceFormat(runtime->device, FormatType::Optimal, true, info.format);
-        if (WillUseAcceleratedAstcDecode(runtime->device, info)) {
+        if (WillUseAcceleratedAstcDecode(runtime->device, info) ||
+            KeepExactAstcHost(runtime->device, info)) {
             format_info.format = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
         }
         view = MakeStorageView(runtime->device.GetLogical(), level, *(this->*current_image),
@@ -2526,8 +2554,11 @@ bool Image::ScaleUp(bool ignore) {
         auto scaled_info = info;
         scaled_info.size.width = scaled_width;
         scaled_info.size.height = scaled_height;
-        scaled_image = MakeImage(runtime->device, runtime->memory_allocator, scaled_info,
-                                 runtime->ViewFormats(info.format));
+        // Decide from the guest size so the scaled image keeps the original format.
+        scaled_image = MakeImage(
+            runtime->device, runtime->memory_allocator, scaled_info,
+            KarvexViewFormats(runtime->device, info, runtime->ViewFormats(info.format)), {},
+            KeepExactAstcHost(runtime->device, info));
         ignore = false;
     }
     current_image = &Image::scaled_image;
@@ -2656,8 +2687,10 @@ bool Image::NeedsScaleHelper() const {
         return true;
     }
     static constexpr auto OPTIMAL_FORMAT = FormatType::Optimal;
-    const auto vk_format =
-        MaxwellToVK::SurfaceFormat(device, OPTIMAL_FORMAT, false, info.format).format;
+    auto vk_format = MaxwellToVK::SurfaceFormat(device, OPTIMAL_FORMAT, false, info.format).format;
+    if (KeepExactAstcHost(device, info)) {
+        vk_format = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+    }
     const auto blit_usage = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
     const bool needs_blit_helper = !device.IsFormatSupported(vk_format, blit_usage, OPTIMAL_FORMAT);
     return needs_blit_helper;
@@ -2689,6 +2722,12 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
         }
     }
     auto format_info = MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, true, format);
+    if (KeepExactAstcHost(*device, image.info)) {
+        format_info.format = VideoCore::Surface::IsPixelFormatSRGB(format)
+                                 ? VK_FORMAT_A8B8G8R8_SRGB_PACK32
+                                 : VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+        format_info.attachable = false;
+    }
     if (device->ApiVersion() >= VK_API_VERSION_1_3) {
         const VkFormatProperties3 properties3 =
             device->GetPhysical().GetFormatProperties3(format_info.format);
@@ -3011,7 +3050,12 @@ Sampler::Sampler(TextureCacheRuntime& runtime, const Tegra::Texture::TSCEntry& t
         .addressModeU = wrap_u,
         .addressModeV = wrap_v,
         .addressModeW = wrap_p,
-        .mipLodBias = tsc.LodBias(),
+        .mipLodBias = Karvex::ApplySamplerLodBias(
+            tsc.LodBias(), Settings::KarvexValue(Settings::values.karvex_lod_bias),
+            device.GetPhysical().GetProperties().limits.maxSamplerLodBias,
+            tsc.mipmap_filter != TextureMipmapFilter::None,
+            mag_filter == VK_FILTER_LINEAR || min_filter == VK_FILTER_LINEAR ||
+                mipmap_mode == VK_SAMPLER_MIPMAP_MODE_LINEAR),
         .anisotropyEnable = static_cast<VkBool32>(max_anisotropy > 1.0f),
         .maxAnisotropy = max_anisotropy,
         .compareEnable = static_cast<VkBool32>(tsc.depth_compare_enabled),

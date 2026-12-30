@@ -247,4 +247,10 @@ struct MacroEngine {
     bool is_interpreted;
 };
 
+/// Runs the interpreter and, on x86-64, the macro JIT against the same Maxwell3D register file.
+/// Restores the register file afterwards. Draw methods must not be sent by the program.
+[[nodiscard]] bool KarvexMacroEnginesAgree(VideoCore::Host& system, Engines::Maxwell3D& maxwell3d,
+                                           std::span<const u32> code,
+                                           std::span<const u32> parameters);
+
 } // namespace Tegra

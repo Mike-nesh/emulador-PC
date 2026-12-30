@@ -175,6 +175,8 @@ bool Swapchain::AcquireNextImage() {
         vk::Check(result);
         break;
     case VK_ERROR_DEVICE_LOST:
+        // ReportLoss waits for dump/log flush. Throwing is required so the caller stops using
+        // the device; the present thread must catch this or std::jthread will terminate.
         device.ReportLoss();
         vk::Check(result);
         break;

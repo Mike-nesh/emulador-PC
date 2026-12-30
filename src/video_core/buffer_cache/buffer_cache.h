@@ -11,6 +11,7 @@
 #include <numeric>
 
 #include "video_core/buffer_cache/buffer_cache_base.h"
+#include "video_core/karvex/memory_budget.h"
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/texture_cache/util.h"
@@ -103,6 +104,23 @@ void BufferCache<P>::TickFrame() {
     // If we can obtain the memory info, use it instead of the estimate.
     if (runtime.CanReportMemoryUsage()) {
         total_used_memory = runtime.GetDeviceMemoryUsage();
+    }
+    if (Settings::KarvexValue(Settings::values.karvex_memory_budget)) {
+        u64 budget = runtime.GetDeviceLocalMemory();
+        u64 usage = total_used_memory;
+        if constexpr (requires(Runtime& rt, u64& b, u64& u) { rt.GetMemoryBudgetAndUsage(b, u); }) {
+            runtime.GetMemoryBudgetAndUsage(budget, usage);
+            if (usage == 0) {
+                usage = total_used_memory;
+            }
+        }
+        const Karvex::MemoryThresholds thresholds =
+            Karvex::ComputeMemoryThresholds(budget, usage, karvex_pressure);
+        if (thresholds.expected != 0) {
+            minimum_memory = thresholds.minimum;
+            critical_memory = thresholds.critical;
+            total_used_memory = usage;
+        }
     }
     if (total_used_memory >= minimum_memory) {
         RunGarbageCollector();

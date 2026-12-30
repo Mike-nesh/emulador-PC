@@ -144,4 +144,8 @@ VkImageView SGSR::Draw(const Device& device, Scheduler& scheduler, size_t image_
     return *images.image_view;
 }
 
+VkImage SGSR::Image(size_t image_index) const {
+    return *m_dynamic_images[image_index].image;
+}
+
 } // namespace Vulkan

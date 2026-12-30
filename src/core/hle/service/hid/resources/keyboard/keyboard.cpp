@@ -46,7 +46,7 @@ void Keyboard::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     next_state.sampling_number = last_entry.sampling_number + 1;
 
     if (Settings::values.keyboard_enabled) {
-        const auto& keyboard_state = emulated_devices->GetKeyboard();
+        const auto keyboard_state = emulated_devices->SampleKeyboard();
         const auto& keyboard_modifier_state = emulated_devices->GetKeyboardModifier();
 
         next_state.key = keyboard_state;

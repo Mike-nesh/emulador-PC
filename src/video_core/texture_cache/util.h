@@ -35,6 +35,9 @@ struct OverlapResult {
 
 [[nodiscard]] u32 CalculateUnswizzledSizeBytes(const ImageInfo& info) noexcept;
 
+/// True when karvex_safe_recompression keeps this ASTC image as RGBA8 instead of BC.
+[[nodiscard]] bool KarvexKeepExactAstc(const ImageInfo& info) noexcept;
+
 [[nodiscard]] u32 CalculateConvertedSizeBytes(const ImageInfo& info) noexcept;
 
 [[nodiscard]] u32 CalculateLayerStride(const ImageInfo& info) noexcept;

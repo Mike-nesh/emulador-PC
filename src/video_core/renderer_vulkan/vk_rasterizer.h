@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 
 #include <boost/container/static_vector.hpp>
 
@@ -25,6 +26,7 @@
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/karvex/cmd_skip_state.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -208,6 +210,10 @@ private:
 
     void UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs);
 
+    void SyncEmittedDynamicState();
+    void DisturbEmittedDynamicState();
+    [[nodiscard]] bool SkipEmitted(Karvex::LastBytes& slot, const void* data, std::size_t size);
+
     Tegra::GPU& gpu;
     Tegra::MaxwellDeviceMemoryManager& device_memory;
 
@@ -248,6 +254,9 @@ private:
 
     u32 draw_counter = 0;
     float last_depth_range_scale{1.0f};
+    bool skip_redundant_state_{false};
+    u32 emitted_generation_{};
+    Karvex::EmittedDynamicState emitted_dynamic_state_{};
 };
 
 } // namespace Vulkan

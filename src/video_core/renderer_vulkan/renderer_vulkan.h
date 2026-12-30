@@ -15,6 +15,9 @@
 #ifdef HAS_LSFG
 #include "video_core/renderer_vulkan/present/frame_gen.h"
 #endif
+#include <chrono>
+
+#include "video_core/karvex/present_policy.h"
 #include "video_core/renderer_vulkan/vk_blit_screen.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -108,6 +111,9 @@ private:
     std::optional<TurboMode> turbo_mode;
 
     Frame applet_frame;
+    Karvex::HysteresisState output_hysteresis{};
+    std::chrono::steady_clock::time_point last_composite{};
+    bool have_composite_time{};
 };
 
 } // namespace Vulkan

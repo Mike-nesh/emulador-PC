@@ -988,6 +988,50 @@ struct Values {
                                            true,
                                            true};
 
+    // KARVEX. Defaults keep the original Eden behaviour unless noted.
+    Setting<bool> karvex_reference_mode{linkage, false, "karvex_reference_mode",
+                                        Category::Karvex};
+    Setting<bool> karvex_safe_cache{linkage, true, "karvex_safe_cache", Category::Karvex};
+    Setting<bool> karvex_memory_budget{linkage, false, "karvex_memory_budget", Category::Karvex};
+    Setting<bool> karvex_precise_readback{linkage, false, "karvex_precise_readback",
+                                          Category::Karvex};
+    Setting<bool> karvex_cost_aware_textures{linkage, false, "karvex_cost_aware_textures",
+                                             Category::Karvex};
+    Setting<bool> karvex_safe_recompression{linkage, false, "karvex_safe_recompression",
+                                            Category::Karvex};
+    Setting<int, true> karvex_lod_bias{linkage, 0, -100, 100, "karvex_lod_bias",
+                                       Category::Karvex, Specialization::Scalar};
+    Setting<bool> karvex_shader_cse{linkage, false, "karvex_shader_cse", Category::Karvex};
+    Setting<bool> karvex_pipeline_warmup{linkage, false, "karvex_pipeline_warmup",
+                                         Category::Karvex};
+    Setting<int, true> karvex_pipeline_workers{linkage, 0, 0, 16, "karvex_pipeline_workers",
+                                               Category::Karvex, Specialization::Countable};
+    Setting<bool> karvex_skip_redundant_state{linkage, false, "karvex_skip_redundant_state",
+                                              Category::Karvex};
+    Setting<bool> karvex_macro_verify{linkage, false, "karvex_macro_verify", Category::Karvex};
+    Setting<int, true> karvex_cas_sharpness{linkage, 0, 0, 100, "karvex_cas_sharpness",
+                                            Category::Karvex, Specialization::Scalar, true, true};
+    Setting<int, true> karvex_contrast{linkage, 0, -20, 20, "karvex_contrast", Category::Karvex,
+                                       Specialization::Scalar, true, true};
+    Setting<int, true> karvex_saturation{linkage, 0, -20, 20, "karvex_saturation",
+                                         Category::Karvex, Specialization::Scalar, true, true};
+    Setting<int, true> karvex_exposure{linkage, 0, -50, 50, "karvex_exposure", Category::Karvex,
+                                       Specialization::Scalar, true, true};
+    Setting<int, true> karvex_output_height{linkage, 0, 0, 2160, "karvex_output_height",
+                                            Category::Karvex, Specialization::Countable};
+    Setting<bool> karvex_dynamic_output{linkage, false, "karvex_dynamic_output",
+                                        Category::Karvex};
+    Setting<bool> karvex_io_readahead{linkage, false, "karvex_io_readahead", Category::Karvex};
+    Setting<bool> karvex_cpu_tuning{linkage, false, "karvex_cpu_tuning", Category::Karvex};
+    Setting<bool> karvex_keep_short_presses{linkage, false, "karvex_keep_short_presses",
+                                            Category::Karvex};
+    Setting<int, true> karvex_stick_curve{linkage, 0, 0, 2, "karvex_stick_curve",
+                                          Category::Karvex, Specialization::Countable, true, true};
+    Setting<int, true> karvex_frames_in_flight{linkage, 0, 0, 3, "karvex_frames_in_flight",
+                                               Category::Karvex, Specialization::Countable};
+    Setting<bool> karvex_library{linkage, true, "karvex_library", Category::Karvex,
+                                 Specialization::Default, true, true};
+
     // Miscellaneous
     Setting<std::string> log_filter{linkage, "*:Info", "log_filter", Category::Miscellaneous};
     Setting<bool> log_flush_line{linkage, false, "flush_line", Category::Miscellaneous, Specialization::Default, true, true};
@@ -1024,6 +1068,15 @@ constexpr u32 MAX_FRAME_GEN_MULTIPLIER = 4;
 [[nodiscard]] size_t FrameGenMaxGenerations();
 
 bool GetDebugKnobAt(u8 i);
+
+/// Effective value of a KARVEX option. Reference mode forces the original Eden behaviour.
+template <typename Type, bool ranged>
+[[nodiscard]] Type KarvexValue(const Setting<Type, ranged>& setting) {
+    if (values.karvex_reference_mode.GetValue()) {
+        return Type{};
+    }
+    return setting.GetValue();
+}
 
 void UpdateGPUAccuracy();
 bool IsGPULevelHigh();
