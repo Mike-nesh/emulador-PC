@@ -55,19 +55,15 @@ Estado: **bloqueado**. El scheduler y las macros siguen en `video_core`. No se r
 
 ## A07 · Imagen y ritmo
 
-Estado: **descartado** como modo automático. Perfil por defecto = comportamiento actual de Eden (resolución 1x, filtro NearestNeighbor, anti-aliasing None, FSR sharpness 25 en escritorio, `frame_gen` en false).
+Estado: **en curso**. No hay modo automático al arrancar. El menú **KARVEX → Visual profile** escribe opciones que ya existían. No cambia la velocidad del juego. Cada perfil apaga `frame_gen`.
 
-Equivalencia manual, solo si el usuario la elige en los ajustes que ya existen:
-
-| Perfil | Qué tocar (no se aplica solo) |
+| Perfil | Qué escribe |
 | --- | --- |
-| Original | Dejar resolución 1x, anti-aliasing None, no activar FSR ni frame generation. |
-| Mejorado | Anti-aliasing SMAA y filtro de ventana FSR. No subir la resolución interna a la vez si la Vega 8 se queda sin margen. No sumar otro sharpen encima de FSR. |
-| Ligero | Bajar `resolution_setup` (por ejemplo 3/4 o 1/2) y dejar anti-aliasing en None. Es una pérdida de calidad explícita, no un valor por defecto. |
+| Original — 1x, no AA | `resolution_setup=Res1X`, `anti_aliasing=None`, `scaling_filter=NearestNeighbor`, nitidez FSR 25 |
+| Enhanced — SMAA + FSR, 1x | `Res1X`, `Smaa`, `Fsr`, nitidez FSR 25. No sube la resolución interna. |
+| Light — 3/4, no AA | `Res3_4X`, `None`, `NearestNeighbor`. Baja calidad a propósito. No es el valor por defecto. |
 
-`frame_gen` permanece en el código upstream y **apagado**. Esta edición no lo documenta como función de KARVEX y no lo enciende.
-
-No hay cifras de FPS. 1080p de salida no es 1080p interno.
+El arranque sigue con los valores guardados del usuario. Eden ya nace en 1x / None / Nearest / `frame_gen=false`. No hay cifras de FPS. 1080p de salida no es 1080p interno. No compilado en esta máquina.
 
 ## A08 · CPU e I/O
 
@@ -79,20 +75,22 @@ Estado: **bloqueado** en laboratorio. No se detectó el GameSir desde aquí (no 
 
 ## A10 · Biblioteca y marca
 
-Estado: **en curso** (marca visible hecha; biblioteca nueva **no iniciada**).
+Estado: **en curso** (tema y menú añadidos; biblioteca nueva no sustituida; no compilado).
 
 Hecho:
 
 - Título de producto `KARVEX` vía `REPO_NAME`.
 - Ventana de render, menú Acerca de, diálogos de pregunta y el texto About: “KARVEX … based on Eden”, licencia y aviso de juegos obtenidos legalmente se conservan.
 - Enlaces del About siguen apuntando al proyecto Eden (atribución). El color de esos enlaces pasa a `#FFB454`.
-- No se hizo reemplazo masivo de la cadena “Eden” en copyrights, rutas, red ni el nombre del usuario de NAND por defecto (`new_user_dialog` sigue creando el perfil `"Eden"` para no tocar partidas).
+- Tema Qt `KARVEX` (`dist/qt_themes/karvex/`, id `karvex`). Es QDarkStyle con paleta grafito/ámbar. Tema por defecto del fork. Quien ya guardó otro tema lo conserva. Licencia MIT del stylesheet original.
+- Menú KARVEX con los tres perfiles visuales. La cuadrícula, lista y carrusel de Eden siguen siendo la biblioteca.
 
 No hecho, y no se finge:
 
-- Pantallas nuevas de héroe, ficha y ajustes propios. La cuadrícula/carrusel que ya trae Eden sigue siendo la biblioteca.
-- Icono geométrico nuevo. Sigue el icono de Eden hasta diseñar uno que no copie el logotipo upstream.
-- Tema Qt completo grafito/ámbar. Hace falta un `style.qss` registrado en `UISettings::themes` y en los `.qrc`; no se duplicó un tema de 20–50 KB sin poder abrir la ventana.
+- Pantallas nuevas de héroe, ficha y pie de mando. No se reescribió el frontend.
+- Icono geométrico nuevo. Sigue el icono de Eden.
+- No se hizo reemplazo masivo de la cadena “Eden” en copyrights, rutas, red ni el nombre del usuario de NAND por defecto (`new_user_dialog` sigue creando el perfil `"Eden"` para no tocar partidas).
+- La ventana no se abrió aquí. No hay PASS visual.
 
 ## A11 · Pruebas
 
@@ -118,13 +116,16 @@ Estado: **en curso**. Este archivo es el informe. La guía de compilación está
 - `CMakeModules/GenerateSCMRev.cmake` — nombre visible KARVEX.
 - `src/yuzu/aboutdialog.ui`, `src/yuzu/main.ui`
 - `src/yuzu/bootmanager.cpp`
-- `src/yuzu/main_window.cpp`
 - `src/yuzu/configuration/configure_general.cpp`
 - `src/yuzu/configuration/configure_motion_touch.cpp`
 - `src/yuzu/configuration/configure_player_assignment.cpp`
-- `src/yuzu/multiplayer/lobby.cpp` — apodo por defecto vacío pasa a KARVEX, no es un protocolo de red.
+- `src/yuzu/multiplayer/lobby.cpp`
 - `src/yuzu_cmd/emu_window/emu_window_sdl3_vk.cpp`
 - `src/yuzu_cmd/emu_window/emu_window_sdl3_null.cpp`
+- `src/qt_common/config/uisettings.h`, `src/qt_common/config/uisettings.cpp` — tema `karvex` por defecto.
+- `src/yuzu/main_window.cpp` — menú de perfiles y color de enlace ámbar.
+- `dist/qt_themes/karvex/` — stylesheet MIT recoloreado.
+- `docs/karvex/A01-cache.md`, `A03-texturas.md`, `A05-A06-pipelines.md`, `A08-cpu.md`, `A09-input.md` — lectura de código, sin parche de motor.
 - `PROGRESO-OPTIMIZACION.md`
 - `docs/karvex/COMPILAR-WINDOWS.md`
 
@@ -139,7 +140,7 @@ Estado: **no iniciado**. Rama distinta, cuando se pida aparte y después de una 
 1. En el 5700G, volcar `VkPhysicalDeviceProperties` y extensiones reales antes de tocar cachés. Esfuerzo bajo, riesgo bajo.
 2. Medir un mismo homebrew con caché fría y caliente, pacing Target_Auto, VSync Fifo. Esfuerzo medio, sin eso no hay A07.
 3. Probar SMAA + FSR a resolución 1x contra NearestNeighbor y anotar shimmering del texto. Esfuerzo medio.
-4. Tema `karvex` como copia de `default_dark` con acento `#FFB454`, solo si la ventana abre. Esfuerzo medio, riesgo bajo si el tema anterior sigue seleccionable.
+4. Abrir la ventana con el tema `karvex` ya registrado y, si falla el `.qss`, volver a Dark Colorful. Esfuerzo bajo. La ventana no se abrió aquí.
 5. No subir `resolution_setup` por encima de 1x en Vega 8 hasta ver VRAM. Prioridad alta como precaución, no como parche.
 6. Revisar si `ENABLE_UPDATE_CHECKER` se cuela por un preset de CI upstream antes de publicar cualquier build. Esfuerzo bajo.
 7. Dejar la línea B fuera hasta que Dynarmic en Release sea la referencia medida.

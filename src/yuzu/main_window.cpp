@@ -840,6 +840,33 @@ MainWindow::MainWindow(bool has_broken_vulkan, const QString &message, const QSt
     ConnectMenuEvents();
     ConnectWidgetEvents();
 
+    auto* karvex_menu = ui->menubar->addMenu(tr("KARVEX"));
+    auto* profile_menu = karvex_menu->addMenu(tr("Visual profile"));
+    profile_menu->setToolTip(tr(
+        "Writes the existing graphics options. Does not change game speed. Turns frame generation off."));
+    auto apply_profile = [this](Settings::ResolutionSetup resolution, Settings::AntiAliasing aa,
+                                Settings::ScalingFilter filter) {
+        Settings::values.resolution_setup.SetValue(resolution);
+        Settings::values.anti_aliasing.SetValue(aa);
+        Settings::values.scaling_filter.SetValue(filter);
+        Settings::values.fsr_sharpening_slider.SetValue(25);
+        Settings::values.frame_gen.SetValue(false);
+        UpdateAAText();
+        UpdateFilterText();
+    };
+    profile_menu->addAction(tr("Original — 1x, no AA"), this, [apply_profile] {
+        apply_profile(Settings::ResolutionSetup::Res1X, Settings::AntiAliasing::None,
+                      Settings::ScalingFilter::NearestNeighbor);
+    });
+    profile_menu->addAction(tr("Enhanced — SMAA + FSR, 1x"), this, [apply_profile] {
+        apply_profile(Settings::ResolutionSetup::Res1X, Settings::AntiAliasing::Smaa,
+                      Settings::ScalingFilter::Fsr);
+    });
+    profile_menu->addAction(tr("Light — 3/4, no AA"), this, [apply_profile] {
+        apply_profile(Settings::ResolutionSetup::Res3_4X, Settings::AntiAliasing::None,
+                      Settings::ScalingFilter::NearestNeighbor);
+    });
+
     QtCommon::SetupHID();
     controller_dialog->refreshConfiguration();
 
@@ -10492,10 +10519,12 @@ void MainWindow::filterBarSetChecked(bool state) {
     emit(OnToggleFilterBar());
 }
 
-static void AdjustLinkColor() {
+static void AdjustLinkColor(const QString& current_theme) {
     QPalette new_pal(qApp->palette());
 
-    if (UISettings::IsDarkTheme())
+    if (current_theme == QStringLiteral("karvex"))
+        new_pal.setColor(QPalette::Link, QColor(0xFF, 0xB4, 0x54));
+    else if (UISettings::IsDarkTheme())
         new_pal.setColor(QPalette::Link, QColor(0, 190, 255, 255));
     else
         new_pal.setColor(QPalette::Link, QColor(0, 140, 200, 255));
@@ -10513,7 +10542,7 @@ void MainWindow::UpdateUITheme() {
 
 #ifdef _WIN32
     QIcon::setThemeName(current_theme);
-    AdjustLinkColor();
+    AdjustLinkColor(current_theme);
 #else
     if (current_theme == QStringLiteral("default") || current_theme == QStringLiteral("colorful")) {
         QIcon::setThemeName(current_theme == QStringLiteral("colorful") ? current_theme : startup_icon_theme);
@@ -10524,7 +10553,7 @@ void MainWindow::UpdateUITheme() {
     } else {
         QIcon::setThemeName(current_theme);
         QIcon::setThemeSearchPaths(QStringList(QStringLiteral(":/icons")));
-        AdjustLinkColor();
+        AdjustLinkColor(current_theme);
     }
 #endif
 

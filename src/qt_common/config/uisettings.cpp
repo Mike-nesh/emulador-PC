@@ -76,12 +76,16 @@ const Themes themes{{
     {"Dark Colorful", "colorful_dark"},
     {"Midnight Blue", "qdarkstyle_midnight_blue"},
     {"Midnight Blue Colorful", "colorful_midnight_blue"},
+    {"KARVEX", "karvex"},
 }};
 
 bool IsDarkTheme() {
-    const auto& theme = UISettings::values.theme;
+    std::string theme = UISettings::values.theme;
+    if (theme.empty())
+        theme = UISettings::themes[static_cast<size_t>(UISettings::default_theme)].second;
     return theme == std::string("qdarkstyle") || theme == std::string("qdarkstyle_midnight_blue") ||
-           theme == std::string("colorful_dark") || theme == std::string("colorful_midnight_blue");
+           theme == std::string("colorful_dark") || theme == std::string("colorful_midnight_blue") ||
+           theme == std::string("karvex") || theme == std::string("default_dark");
 }
 
 Values values = {};
