@@ -73,6 +73,7 @@ SettingsExperimentalPage::SettingsExperimentalPage(QWidget* parent) : QWidget(pa
                              QStringLiteral("Conserva toques que ocurren entre dos lecturas del juego."));
 
     auto* form = new QFormLayout();
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     lod_bias_ = new QSpinBox(this);
     lod_bias_->setRange(-100, 100);
     pipeline_workers_ = new QSpinBox(this);

@@ -56,6 +56,7 @@ public:
     void PauseForGame();
     void ResumeAfterGame();
     void FocusSearch();
+    void GoBack();
     void UnloadController();
 
 signals:

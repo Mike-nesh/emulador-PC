@@ -79,6 +79,7 @@ SettingsControlsPage::SettingsControlsPage(Core::System& system, QWidget* parent
     vibration_strength_->setRange(0, 150);
 
     auto* form = new QFormLayout();
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     form->addRow(QStringLiteral("Zona muerta stick izquierdo"), deadzone_l_);
     form->addRow(QStringLiteral("Zona muerta stick derecho"), deadzone_r_);
     form->addRow(QStringLiteral("Curva de stick"), curve_);

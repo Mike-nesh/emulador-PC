@@ -5,11 +5,13 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QFrame>
 #include <QHideEvent>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QListView>
 #include <QResizeEvent>
+#include <QScrollArea>
 #include <QShowEvent>
 #include <QStackedWidget>
 #include <QTimer>
@@ -71,6 +73,7 @@ KarvexLibrary::KarvexLibrary(GameListModel* model, PlayTime::PlayTimeManager& pl
     setObjectName(QStringLiteral("KarvexLibrary"));
     setStyleSheet(LibraryStyleSheet());
     setFocusPolicy(Qt::StrongFocus);
+    setMinimumSize(480, 320);
     state_ = new LibraryState(this);
     list_model_ = new LibraryListModel(state_, &cache_, this);
     delegate_ = new LibraryDelegate(state_, this);
@@ -97,15 +100,21 @@ void KarvexLibrary::BuildUi() {
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
     stack_ = new QStackedWidget(this);
-    library_page_ = new QWidget(this);
-    auto* page = new QVBoxLayout(library_page_);
+    auto* library_scroll = new QScrollArea(this);
+    library_scroll->setWidgetResizable(true);
+    library_scroll->setFrameShape(QFrame::NoFrame);
+    library_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    library_scroll->setFocusPolicy(Qt::NoFocus);
+    library_page_ = library_scroll;
+    auto* content = new QWidget(library_scroll);
+    auto* page = new QVBoxLayout(content);
     page->setContentsMargins(0, 0, 0, 0);
-    top_bar_ = new LibraryTopBar(library_page_);
-    hero_ = new LibraryHero(library_page_);
-    tools_ = new LibraryTools(library_page_);
-    grid_ = new QListView(library_page_);
-    empty_ = new LibraryEmpty(library_page_);
-    footer_ = new LibraryFooter(library_page_);
+    top_bar_ = new LibraryTopBar(content);
+    hero_ = new LibraryHero(content);
+    tools_ = new LibraryTools(content);
+    grid_ = new QListView(content);
+    empty_ = new LibraryEmpty(content);
+    footer_ = new LibraryFooter(content);
     details_ = new LibraryDetails(this);
     settings_ = new SettingsHub(system_, this);
 
@@ -127,6 +136,7 @@ void KarvexLibrary::BuildUi() {
     page->addWidget(grid_, 1);
     page->addWidget(empty_, 1);
     page->addWidget(footer_);
+    library_scroll->setWidget(content);
     stack_->addWidget(library_page_);
     stack_->addWidget(details_);
     stack_->addWidget(settings_);
@@ -254,6 +264,12 @@ void KarvexLibrary::ResumeAfterGame() {
 void KarvexLibrary::FocusSearch() {
     ShowLibraryPage();
     top_bar_->FocusSearch();
+}
+
+void KarvexLibrary::GoBack() {
+    if (stack_->currentWidget() != library_page_) {
+        ShowLibraryPage();
+    }
 }
 
 void KarvexLibrary::UnloadController() {

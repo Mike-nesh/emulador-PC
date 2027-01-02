@@ -113,7 +113,12 @@ Entorno: VM Windows Server 2022 sin GPU, MSYS2 UCRT64, GCC 16.2.0, CMake 4.5.2, 
 | `python tools/karvex/test_frametimes.py` | PASS, 4 pruebas |
 | `glslangValidator` y `spirv-val` sobre `vulkan_karvex_grade.frag` | PASS |
 | Arranque, ajustes, guardado y cambio de vista con biblioteca vacía | PASS |
-| Build clang-cl y build `KARVEX_X86_64_V3` | NO EJECUTADO |
+| Build `KARVEX_X86_64_V3=ON` | PASS parcial: enlazó y la ventana abrió en la VM. Falta Zen 3 |
+| Build clang-cl | BLOQUEADO en la VM: no hay clang-cl ni Visual Studio |
+| 20 arranques y cierres | PASS |
+| Filtro Bicúbico y resolución 5x al guardar | PASS |
+| Escala Qt 1.5 y 2 en la VM 1024×768 | PASS parcial: ver `PRUEBAS-PENDIENTES.md` |
+| Vulkan en la VM | BLOQUEADO: no hay driver Vulkan y el frontend pasó a OpenGL |
 | Juegos, mando, Validation Layers, frametimes, Vega 8 | NO EJECUTADO |
 
 Esto es evidencia parcial. No se declara ausencia de bugs.

@@ -874,6 +874,7 @@ MainWindow::MainWindow(bool has_broken_vulkan, const QString &message, const QSt
     UpdateWindowTitle();
 
     show();
+    RefreshLibrarySurface();
 
 #ifdef ENABLE_UPDATE_CHECKER
     if (UISettings::values.check_for_updates) {
@@ -1786,6 +1787,9 @@ void MainWindow::InitializeHotkeys() {
         if (emulation_running && ui->action_Fullscreen->isChecked()) {
             ui->action_Fullscreen->setChecked(false);
             ToggleFullscreen();
+        } else if (!emulation_running && karvex_library != nullptr &&
+                   karvex_library->isVisible()) {
+            karvex_library->GoBack();
         }
     });
     connect_shortcut(QStringLiteral("Change Adapting Filter"), &MainWindow::OnToggleAdaptingFilter);

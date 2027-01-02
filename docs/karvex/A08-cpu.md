@@ -45,7 +45,7 @@ No se compartió la caché JIT entre núcleos: cada núcleo sigue con su `m_jit`
 | --- | --- |
 | Problema | El host de referencia es Zen 3 / AVX2; el binario base no usa ese ISA. |
 | Evidencia | `CMakeLists.txt` ya tenía `YUZU_BUILD_PRESET=v3`, sin chequeo de CPU al arrancar. |
-| Implementación | `CMakeModules/KarvexTuning.cmake`: GCC/Clang `-march=x86-64-v3 -mtune=znver3`; MSVC `/arch:AVX2`. `CheckHostCpu` aborta con mensaje claro si faltan AVX2, BMI1, BMI2, FMA, LZCNT o MOVBE. El TU del chequeo se compila sin v3. El fallback compatible es dejar la opción en OFF. No se generó una build con la opción en ON. |
+| Implementación | `CMakeModules/KarvexTuning.cmake`: GCC/Clang `-march=x86-64-v3 -mtune=znver3`; MSVC `/arch:AVX2`. `CheckHostCpu` aborta con mensaje claro si faltan AVX2, BMI1, BMI2, FMA, LZCNT o MOVBE. El TU del chequeo se compila sin v3. El fallback compatible es dejar la opción en OFF. En la VM se generó la build con la opción en ON: enlazó, `tests.exe` pasó y la ventana abrió en un Xeon con AVX2. No se probó en Zen 3 ni el aborto en una CPU sin AVX2. |
 | Coste | El binario v3 no arranca en CPU anteriores a x86-64-v3. |
 | Impacto medido | no medido |
 | Riesgo | Un binario v3 en CPU vieja aborta a propósito. El chequeo usa CPUID, no instrucciones AVX. |

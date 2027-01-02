@@ -40,7 +40,7 @@ cmake --build build --target yuzu tests
 
 Con clang-cl, desde una consola de desarrollo x64 de Visual Studio, añade `-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl` al configurar.
 
-Opcional: `-DKARVEX_X86_64_V3=ON` genera un binario para x86-64-v3 ajustado a Zen 3. Está apagado por defecto y esa variante no se ha compilado.
+Opcional: `-DKARVEX_X86_64_V3=ON` genera un binario para x86-64-v3 ajustado a Zen 3. Está apagado por defecto. En la VM de prueba esa variante enlazó, pasó `tests.exe` y abrió la ventana. No se ha arrancado en el Ryzen 7 5700G.
 
 Los binarios quedan en `build/bin/eden.exe` y `build/bin/tests.exe`. El ejecutable conserva el nombre `eden.exe`; el título de la ventana dice KARVEX.
 

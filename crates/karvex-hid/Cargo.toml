@@ -1,0 +1,11 @@
+[package]
+name = "karvex-hid"
+edition = "2024"
+license = "GPL-3.0-or-later"
+version = "0.1.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+karvex-common = { path = "../karvex-common" }
